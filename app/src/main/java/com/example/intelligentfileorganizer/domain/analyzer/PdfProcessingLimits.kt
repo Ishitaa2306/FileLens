@@ -72,7 +72,8 @@ internal class BoundedTextNormalizer(
     private val cancellationCheck: (() -> Unit)? = null
 ) : Writer() {
     private val builder = StringBuilder(minOf(maxCharacters, INITIAL_CAPACITY))
-    private var pendingSpace = false
+    private val pendingHorizontalWhitespace = StringBuilder()
+    private var pendingHorizontalWhitespaceCount = 0
     private var pendingNewlines = 0
     private var previousWasCarriageReturn = false
     private var charactersSinceCancellationCheck = 0
@@ -121,54 +122,63 @@ internal class BoundedTextNormalizer(
         when {
             character == '\r' -> {
                 previousWasCarriageReturn = true
+                discardPendingHorizontalWhitespace()
                 appendNewline()
             }
             character == '\n' -> {
-                if (!previousWasCarriageReturn) appendNewline()
+                if (!previousWasCarriageReturn) {
+                    discardPendingHorizontalWhitespace()
+                    appendNewline()
+                }
                 previousWasCarriageReturn = false
+            }
+            character == ' ' || character == '\t' -> {
+                previousWasCarriageReturn = false
+                if (pendingHorizontalWhitespaceCount < Int.MAX_VALUE) {
+                    pendingHorizontalWhitespaceCount += 1
+                }
+                if (pendingHorizontalWhitespace.length < maxCharacters) {
+                    pendingHorizontalWhitespace.append(character)
+                }
             }
             else -> {
                 previousWasCarriageReturn = false
-                when (character) {
-                    ' ', '\t' -> {
-                        if (pendingNewlines == 0 && builder.isNotEmpty()) {
-                            pendingSpace = true
-                        }
-                    }
-                    else -> {
-                        if (character.isWhitespace()) {
-                            if (pendingNewlines == 0 && builder.isNotEmpty()) {
-                                pendingSpace = true
-                            }
-                        } else {
-                            appendNonWhitespace(character)
-                        }
-                    }
+                flushPendingNewlines()
+                flushPendingHorizontalWhitespace()
+                if (character.isLetterOrDigit() && meaningfulCharacterCount < Int.MAX_VALUE) {
+                    meaningfulCharacterCount += 1
                 }
+                appendBounded(character)
             }
         }
     }
 
     private fun appendNewline() {
-        pendingSpace = false
         pendingNewlines = (pendingNewlines + 1).coerceAtMost(MAX_CONSECUTIVE_NEWLINES)
     }
 
-    private fun appendNonWhitespace(character: Char) {
-        if (character.isLetterOrDigit()) {
-            if (meaningfulCharacterCount < Int.MAX_VALUE) meaningfulCharacterCount += 1
-        }
-
-        if (builder.isEmpty()) {
-            pendingSpace = false
-            pendingNewlines = 0
-        } else {
+    private fun flushPendingNewlines() {
+        if (builder.isNotEmpty()) {
             repeat(pendingNewlines) { appendBounded('\n') }
-            if (pendingNewlines == 0 && pendingSpace) appendBounded(' ')
-            pendingSpace = false
-            pendingNewlines = 0
         }
-        appendBounded(character)
+        pendingNewlines = 0
+    }
+
+    private fun flushPendingHorizontalWhitespace() {
+        for (index in pendingHorizontalWhitespace.indices) {
+            appendBounded(pendingHorizontalWhitespace[index])
+        }
+        if (pendingHorizontalWhitespaceCount > pendingHorizontalWhitespace.length) {
+            wasTruncated = true
+            if (stopOnLimit) throw PdfTextLimitReachedException()
+        }
+        pendingHorizontalWhitespace.setLength(0)
+        pendingHorizontalWhitespaceCount = 0
+    }
+
+    private fun discardPendingHorizontalWhitespace() {
+        pendingHorizontalWhitespace.setLength(0)
+        pendingHorizontalWhitespaceCount = 0
     }
 
     private fun appendBounded(character: Char) {

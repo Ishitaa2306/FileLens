@@ -17,7 +17,9 @@ object AppViewModelProvider {
             HomeViewModel(
                 storageRepository = app.container.storageRepository,
                 fileRepository = app.container.fileRepository,
-                incomingFileHandler = app.container.incomingFileHandler
+                automaticOrganizationRepository = app.container.automaticOrganizationRepository,
+                folderRepository = app.container.folderRepository,
+                downloadMonitoringController = app.container.downloadMonitoringController
             )
         }
         initializer {
@@ -31,7 +33,8 @@ object AppViewModelProvider {
             val app = fileOrganizerApp()
             FolderViewModel(
                 folderRepository = app.container.folderRepository,
-                fileRepository = app.container.fileRepository
+                fileRepository = app.container.fileRepository,
+                documentIntelligenceRepository = app.container.documentIntelligenceRepository
             )
         }
         initializer {
@@ -40,6 +43,13 @@ object AppViewModelProvider {
                 folderRepository = app.container.folderRepository,
                 fileRepository = app.container.fileRepository,
                 storageRepository = app.container.storageRepository
+            )
+        }
+        initializer {
+            val app = fileOrganizerApp()
+            OrganizationHistoryViewModel(
+                automaticOrganizationRepository = app.container.automaticOrganizationRepository,
+                folderRepository = app.container.folderRepository
             )
         }
     }

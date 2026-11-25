@@ -17,4 +17,8 @@ app/build/
 .externalNativeBuild
 .cxx
 local.properties
-
+app/src/main/assets/aspose/*.lic
+build_gradle_user_home/
+gradle-8.9/
+gradle-8.9-bin.zip
+jdk17.json

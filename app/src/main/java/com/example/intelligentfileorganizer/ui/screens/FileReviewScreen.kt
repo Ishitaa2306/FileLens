@@ -37,7 +37,8 @@ import com.example.intelligentfileorganizer.viewmodel.OcrUiState
 fun FileReviewScreen(
     viewModel: FileReviewViewModel,
     onCancel: () -> Unit,
-    onProceedToFolderSelect: (finalFileName: String) -> Unit
+    onProceedToFolderSelect: (finalFileName: String) -> Unit,
+    onPreviewOriginal: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val metadata = uiState.metadata
@@ -70,6 +71,13 @@ fun FileReviewScreen(
                     previewUri = metadata.uri,
                     pdfThumbnailBitmap = uiState.pdfThumbnail
                 )
+
+                OutlinedButton(
+                    onClick = onPreviewOriginal,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Preview original file")
+                }
 
                 // Editable Filename Field
                 Text(
@@ -207,6 +215,7 @@ private fun ExtractedTextCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 120.dp, max = 220.dp)
+                        .verticalScroll(rememberScrollState())
                         .background(
                             color = MaterialTheme.colorScheme.background,
                             shape = RoundedCornerShape(8.dp)

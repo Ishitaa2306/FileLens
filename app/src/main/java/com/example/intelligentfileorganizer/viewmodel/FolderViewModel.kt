@@ -6,6 +6,8 @@ import com.example.intelligentfileorganizer.data.repository.FileRepository
 import com.example.intelligentfileorganizer.data.repository.FolderRepository
 import com.example.intelligentfileorganizer.domain.model.FileItem
 import com.example.intelligentfileorganizer.domain.model.FolderItem
+import com.example.intelligentfileorganizer.domain.analyzer.DocumentAnalysisResult
+import com.example.intelligentfileorganizer.domain.analysis.DocumentIntelligenceRepository
 import com.example.intelligentfileorganizer.storage.IncomingMetadata
 import com.example.intelligentfileorganizer.util.AppResult
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,12 +23,14 @@ data class FolderSelectionUiState(
     val isCreatingFolder: Boolean = false,
     val isSavingFile: Boolean = false,
     val savedFile: FileItem? = null,
+    val analysisWarning: String? = null,
     val errorMessage: String? = null
 )
 
 class FolderViewModel(
     private val folderRepository: FolderRepository,
-    private val fileRepository: FileRepository
+    private val fileRepository: FileRepository,
+    private val documentIntelligenceRepository: DocumentIntelligenceRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FolderSelectionUiState())
@@ -123,7 +127,11 @@ class FolderViewModel(
         }
     }
 
-    fun saveFileToCurrentFolder(metadata: IncomingMetadata, desiredFileName: String) {
+    fun saveFileToCurrentFolder(
+        metadata: IncomingMetadata,
+        desiredFileName: String,
+        extraction: DocumentAnalysisResult?
+    ) {
         val targetFolder = _uiState.value.currentFolder
         if (targetFolder == null) {
             _uiState.update { it.copy(errorMessage = "Please create or select a folder first to save your file.") }
@@ -139,10 +147,18 @@ class FolderViewModel(
             )
             when (result) {
                 is AppResult.Success -> {
+                    val analysisWarning = when (
+                        val analysis = documentIntelligenceRepository.analyzeFile(result.data.id, extraction)
+                    ) {
+                        is AppResult.Success -> null
+                        is AppResult.Error -> analysis.message
+                        AppResult.Loading -> "The file was saved, but analysis is still pending."
+                    }
                     _uiState.update {
                         it.copy(
                             isSavingFile = false,
                             savedFile = result.data,
+                            analysisWarning = analysisWarning,
                             errorMessage = null
                         )
                     }
@@ -161,7 +177,7 @@ class FolderViewModel(
     }
 
     fun clearSavedFile() {
-        _uiState.update { it.copy(savedFile = null) }
+        _uiState.update { it.copy(savedFile = null, analysisWarning = null) }
     }
 
     fun dismissError() {

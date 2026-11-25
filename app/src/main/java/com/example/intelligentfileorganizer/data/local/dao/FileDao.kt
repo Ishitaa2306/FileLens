@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface FileDao {
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertFile(file: FileEntity): Long
 
     @Query("SELECT * FROM files WHERE id = :id LIMIT 1")
@@ -19,6 +19,9 @@ interface FileDao {
 
     @Query("SELECT * FROM files WHERE documentUri = :documentUri LIMIT 1")
     suspend fun getFileByDocumentUri(documentUri: String): FileEntity?
+
+    @Query("SELECT * FROM files WHERE sourceKey = :sourceKey LIMIT 1")
+    suspend fun getFileBySourceKey(sourceKey: String): FileEntity?
 
     @Query("SELECT * FROM files WHERE folderId = :folderId ORDER BY storedName COLLATE NOCASE ASC")
     fun observeFilesByFolder(folderId: Long): Flow<List<FileEntity>>

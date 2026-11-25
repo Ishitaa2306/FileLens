@@ -14,4 +14,3 @@ val BorderLight = Color(0xFFE2E8F0)
 val DangerRed = Color(0xFFE53E3E)
 val CardBackground = Color(0xFFFFFFFF)
 val AccentPill = Color(0xFFE6FFFA)
-

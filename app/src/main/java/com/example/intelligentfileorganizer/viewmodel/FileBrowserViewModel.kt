@@ -6,7 +6,9 @@ import com.example.intelligentfileorganizer.data.repository.FileRepository
 import com.example.intelligentfileorganizer.data.repository.FolderRepository
 import com.example.intelligentfileorganizer.data.repository.StorageRepository
 import com.example.intelligentfileorganizer.domain.model.FileItem
+import com.example.intelligentfileorganizer.domain.model.FolderDeletionOutcome
 import com.example.intelligentfileorganizer.domain.model.FolderItem
+import com.example.intelligentfileorganizer.storage.SafFolderSummary
 import com.example.intelligentfileorganizer.util.AppResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,10 +24,18 @@ data class FileBrowserUiState(
     val filteredFiles: List<FileItem> = emptyList(),
     val searchQuery: String = "",
     val selectedFileForDetails: FileItem? = null,
+    val pendingFolderDeletion: PendingFolderDeletion? = null,
+    val isPreparingFolderDeletion: Boolean = false,
+    val isDeletingFolder: Boolean = false,
     val breadcrumbPath: String = "Documents / Intelligent File Organizer",
     val isLoading: Boolean = false,
     val isPermissionLost: Boolean = false,
     val errorMessage: String? = null
+)
+
+data class PendingFolderDeletion(
+    val folder: FolderItem,
+    val summary: SafFolderSummary
 )
 
 class FileBrowserViewModel(
@@ -174,6 +184,71 @@ class FileBrowserViewModel(
         }
     }
 
+    fun prepareFolderDeletion(folder: FolderItem) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isPreparingFolderDeletion = true, errorMessage = null)
+            }
+            when (val result = folderRepository.previewFolderDeletion(folder.id)) {
+                is AppResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingFolderDeletion = PendingFolderDeletion(folder, result.data),
+                            isPreparingFolderDeletion = false
+                        )
+                    }
+                }
+                is AppResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isPreparingFolderDeletion = false,
+                            errorMessage = result.message
+                        )
+                    }
+                }
+                AppResult.Loading -> {
+                    _uiState.update { it.copy(isPreparingFolderDeletion = false) }
+                }
+            }
+        }
+    }
+
+    fun cancelFolderDeletion() {
+        _uiState.update { it.copy(pendingFolderDeletion = null) }
+    }
+
+    fun confirmFolderDeletion() {
+        val pending = _uiState.value.pendingFolderDeletion ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeletingFolder = true, errorMessage = null) }
+            when (val result = fileRepository.deleteFolder(pending.folder.id, pending.summary)) {
+                is AppResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingFolderDeletion = null,
+                            isDeletingFolder = false,
+                            errorMessage = folderDeletionMessage(result.data)
+                        )
+                    }
+                }
+                is AppResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            pendingFolderDeletion = null,
+                            isDeletingFolder = false,
+                            errorMessage = result.message
+                        )
+                    }
+                }
+                AppResult.Loading -> {
+                    _uiState.update {
+                        it.copy(pendingFolderDeletion = null, isDeletingFolder = false)
+                    }
+                }
+            }
+        }
+    }
+
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
     }
@@ -186,5 +261,19 @@ class FileBrowserViewModel(
     private fun filterFiles(list: List<FileItem>, query: String): List<FileItem> {
         if (query.isBlank()) return list
         return list.filter { it.storedName.contains(query, ignoreCase = true) || it.extension.contains(query, ignoreCase = true) }
+    }
+
+    private fun folderDeletionMessage(outcome: FolderDeletionOutcome): String {
+        val summary = if (outcome.folderDeleted && outcome.failedItemCount == 0) {
+            "Folder deleted."
+        } else {
+            "Deleted ${outcome.deletedFileCount} files and ${outcome.deletedFolderCount} folders. " +
+                "Some items could not be removed; the remaining storage and records were preserved."
+        }
+        return if (outcome.analysisCleanupFailed) {
+            "$summary Analysis data cleanup will be retried."
+        } else {
+            summary
+        }
     }
 }

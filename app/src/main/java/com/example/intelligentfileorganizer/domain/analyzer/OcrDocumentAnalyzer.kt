@@ -18,7 +18,6 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -176,42 +175,45 @@ class OcrDocumentAnalyzer(
                     maxCharacters = extractedText.remainingPageCapacity()
                 )
                 ensureActive()
-                if (embeddedText.truncated ||
+                val selection = if (embeddedText.truncated ||
                     embeddedText.meaningfulCharacterCount >= MIN_EMBEDDED_TEXT_CHARS
                 ) {
-                    pageProvenance.add(
-                        DocumentPageProvenance(
-                            pageNumber = index + 1,
-                            source = DocumentPageExtractionSource.PDF_TEXT_LAYER
-                        )
+                    selectPdfPageText(
+                        embeddedText = embeddedText,
+                        ocrText = null,
+                        pageIsVisuallyBlank = false,
+                        minEmbeddedTextCharacters = MIN_EMBEDDED_TEXT_CHARS
                     )
-                    extractedText.appendPage(embeddedText.text, embeddedText.truncated)
                 } else {
                     val pageBitmap = renderPdfPageToBitmap(pdfFile, index)
                     try {
-                        if (isVisuallyBlank(pageBitmap)) {
-                            pageProvenance.add(
-                                DocumentPageProvenance(
-                                    pageNumber = index + 1,
-                                    source = DocumentPageExtractionSource.BLANK
-                                )
-                            )
+                        val pageIsVisuallyBlank = isVisuallyBlank(pageBitmap)
+                        val ocrText = if (pageIsVisuallyBlank) {
+                            null
                         } else {
-                            pageProvenance.add(
-                                DocumentPageProvenance(
-                                    pageNumber = index + 1,
-                                    source = DocumentPageExtractionSource.PDF_OCR
-                                )
-                            )
-                            val pageText = normalizeTextBounded(
+                            normalizeTextBounded(
                                 rawText = recognizeBitmap(pageBitmap),
                                 maxCharacters = extractedText.remainingPageCapacity()
                             )
-                            extractedText.appendPage(pageText.text, pageText.truncated)
                         }
+                        selectPdfPageText(
+                            embeddedText = embeddedText,
+                            ocrText = ocrText,
+                            pageIsVisuallyBlank = pageIsVisuallyBlank,
+                            minEmbeddedTextCharacters = MIN_EMBEDDED_TEXT_CHARS
+                        )
                     } finally {
                         pageBitmap.recycle()
                     }
+                }
+                pageProvenance.add(
+                    DocumentPageProvenance(
+                        pageNumber = index + 1,
+                        source = selection.source
+                    )
+                )
+                selection.text?.let { selectedText ->
+                    extractedText.appendPage(selectedText.text, selectedText.truncated)
                 }
                 processedPages += 1
                 if (extractedText.truncated) break
@@ -368,15 +370,12 @@ class OcrDocumentAnalyzer(
         maxCharacters: Int
     ): BoundedTextResult {
         val coroutineContext = currentCoroutineContext()
-        val stripper = PDFTextStripper()
-        stripper.startPage = pageIndex + 1
-        stripper.endPage = pageIndex + 1
-        return runBoundedPdfTextExtraction(
+        return extractPdfPageText(
+            document = document,
+            pageIndex = pageIndex,
             maxCharacters = maxCharacters,
             cancellationCheck = { coroutineContext.ensureActive() }
-        ) { writer ->
-            stripper.writeText(document, writer)
-        }
+        )
     }
 
     private fun classifyPdfSource(
@@ -570,12 +569,23 @@ class OcrDocumentAnalyzer(
     }
 
     private fun adjustBitmapOrientation(uri: Uri, bitmap: Bitmap): Bitmap {
-        val exif = context.contentResolver.openInputStream(uri)?.use { stream ->
-            ExifInterface(stream)
+        val orientation = try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (e: IOException) {
+            Log.w(TAG, "Could not read image orientation metadata; using the stored pixel orientation.", e)
+            ExifInterface.ORIENTATION_NORMAL
         }
-        val rotationDegrees = exif?.rotationDegrees ?: 0
-        if (rotationDegrees == 0) return bitmap
-        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+        val transform = imageTransformForExifOrientation(orientation)
+        if (transform.rotationDegrees == 0 && !transform.flipHorizontally) return bitmap
+        val matrix = Matrix().apply {
+            setRotate(transform.rotationDegrees.toFloat())
+            if (transform.flipHorizontally) postScale(-1f, 1f)
+        }
         val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         if (rotated !== bitmap) {
             bitmap.recycle()
@@ -676,3 +686,28 @@ class OcrDocumentAnalyzer(
         }
     }
 }
+
+internal data class ImageOrientationTransform(
+    val rotationDegrees: Int,
+    val flipHorizontally: Boolean
+)
+
+internal fun imageTransformForExifOrientation(orientation: Int): ImageOrientationTransform =
+    when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL ->
+            ImageOrientationTransform(rotationDegrees = 0, flipHorizontally = true)
+        ExifInterface.ORIENTATION_ROTATE_180 ->
+            ImageOrientationTransform(rotationDegrees = 180, flipHorizontally = false)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL ->
+            ImageOrientationTransform(rotationDegrees = 180, flipHorizontally = true)
+        ExifInterface.ORIENTATION_TRANSPOSE ->
+            ImageOrientationTransform(rotationDegrees = 90, flipHorizontally = true)
+        ExifInterface.ORIENTATION_ROTATE_90 ->
+            ImageOrientationTransform(rotationDegrees = 90, flipHorizontally = false)
+        ExifInterface.ORIENTATION_TRANSVERSE ->
+            ImageOrientationTransform(rotationDegrees = 270, flipHorizontally = true)
+        ExifInterface.ORIENTATION_ROTATE_270 ->
+            ImageOrientationTransform(rotationDegrees = 270, flipHorizontally = false)
+        else ->
+            ImageOrientationTransform(rotationDegrees = 0, flipHorizontally = false)
+    }

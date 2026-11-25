@@ -151,12 +151,59 @@ class PdfProcessingLimitsTest {
     }
 
     @Test
-    fun textNormalizerCollapsesWhitespaceLikeThePreviousOutputNormalizer() {
-        val input = " \tHello  world \r\n \n\nnext \t"
+    fun textNormalizerPreservesSpacesIndentationAndParagraphBoundaries() {
+        val input = "  Heading  \r\n  indented line\n\n\nparagraph\t continued"
         val normalizer = BoundedTextNormalizer(maxCharacters = 100)
         normalizer.write(input, 0, input.length)
 
-        assertEquals("Hello world\n\nnext", normalizer.result().text)
+        assertEquals("  Heading\n  indented line\n\nparagraph\t continued", normalizer.result().text)
+    }
+
+    @Test
+    fun pageSelectionUsesRicherOcrForAnIncompleteEmbeddedLayerWithoutConcatenatingDuplicates() {
+        val selection = selectPdfPageText(
+            embeddedText = BoundedTextResult("partial scan", false, 11),
+            ocrText = BoundedTextResult("complete scanned page", false, 19),
+            pageIsVisuallyBlank = false,
+            minEmbeddedTextCharacters = OcrDocumentAnalyzer.MIN_EMBEDDED_TEXT_CHARS
+        )
+
+        assertEquals("complete scanned page", selection.text?.text)
+        assertEquals(DocumentPageExtractionSource.PDF_OCR, selection.source)
+    }
+
+    @Test
+    fun pageSelectionRetainsShortEmbeddedTextWhenOcrIsBlankOrLessComplete() {
+        val selection = selectPdfPageText(
+            embeddedText = BoundedTextResult("Short exact title", false, 15),
+            ocrText = BoundedTextResult("", false, 0),
+            pageIsVisuallyBlank = false,
+            minEmbeddedTextCharacters = OcrDocumentAnalyzer.MIN_EMBEDDED_TEXT_CHARS
+        )
+
+        assertEquals("Short exact title", selection.text?.text)
+        assertEquals(DocumentPageExtractionSource.PDF_TEXT_LAYER, selection.source)
+    }
+
+    @Test
+    fun blankPageSelectionPreservesAnyEmbeddedTextAndLabelsOnlyEmptyPagesBlank() {
+        val shortText = selectPdfPageText(
+            embeddedText = BoundedTextResult("Title", false, 5),
+            ocrText = null,
+            pageIsVisuallyBlank = true,
+            minEmbeddedTextCharacters = OcrDocumentAnalyzer.MIN_EMBEDDED_TEXT_CHARS
+        )
+        val blank = selectPdfPageText(
+            embeddedText = BoundedTextResult("", false, 0),
+            ocrText = null,
+            pageIsVisuallyBlank = true,
+            minEmbeddedTextCharacters = OcrDocumentAnalyzer.MIN_EMBEDDED_TEXT_CHARS
+        )
+
+        assertEquals("Title", shortText.text?.text)
+        assertEquals(DocumentPageExtractionSource.PDF_TEXT_LAYER, shortText.source)
+        assertEquals(null, blank.text)
+        assertEquals(DocumentPageExtractionSource.BLANK, blank.source)
     }
 
     @Test

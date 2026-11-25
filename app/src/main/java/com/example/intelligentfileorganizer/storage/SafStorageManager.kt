@@ -7,11 +7,12 @@ import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.example.intelligentfileorganizer.util.AppResult
 import com.example.intelligentfileorganizer.util.FileNameUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-class SafStorageManager(private val context: Context) {
+open class SafStorageManager(private val context: Context) : FileMoveStorage {
 
     companion object {
         const val ROOT_DIRECTORY_NAME = "Intelligent File Organizer"
@@ -20,7 +21,7 @@ class SafStorageManager(private val context: Context) {
     /**
      * Persists URI read/write permissions for the user-selected folder tree.
      */
-    fun takePersistablePermissions(treeUri: Uri): Boolean {
+    open fun takePersistablePermissions(treeUri: Uri): Boolean {
         return try {
             val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             context.contentResolver.takePersistableUriPermission(treeUri, takeFlags)
@@ -33,7 +34,7 @@ class SafStorageManager(private val context: Context) {
     /**
      * Checks if persisted permissions are still valid.
      */
-    fun hasValidPermission(treeUri: Uri): Boolean {
+    open fun hasValidPermission(treeUri: Uri): Boolean {
         val permissions = context.contentResolver.persistedUriPermissions
         for (perm in permissions) {
             if (perm.uri == treeUri && perm.isWritePermission && perm.isReadPermission) {
@@ -48,7 +49,7 @@ class SafStorageManager(private val context: Context) {
      * Ensures the "Intelligent File Organizer" root directory exists in the selected tree.
      * Returns its DocumentFile and content URI.
      */
-    suspend fun getOrCreateAppRootDirectory(treeUri: Uri): AppResult<DocumentFile> = withContext(Dispatchers.IO) {
+    open suspend fun getOrCreateAppRootDirectory(treeUri: Uri): AppResult<DocumentFile> = withContext(Dispatchers.IO) {
         try {
             val rootDoc = DocumentFile.fromTreeUri(context, treeUri)
                 ?: return@withContext AppResult.Error("Unable to access the selected storage folder.")
@@ -76,7 +77,7 @@ class SafStorageManager(private val context: Context) {
     /**
      * Creates a subdirectory inside the given parent folder URI.
      */
-    suspend fun createDirectory(parentFolderUri: Uri, folderName: String): AppResult<DocumentFile> = withContext(Dispatchers.IO) {
+    open suspend fun createDirectory(parentFolderUri: Uri, folderName: String): AppResult<DocumentFile> = withContext(Dispatchers.IO) {
         try {
             val parentDoc = DocumentFile.fromTreeUri(context, parentFolderUri)
                 ?: DocumentFile.fromSingleUri(context, parentFolderUri)
@@ -101,7 +102,7 @@ class SafStorageManager(private val context: Context) {
      * Copies a file from source URI to the destination folder using streaming.
      * Avoids overwriting by generating a unique name if a duplicate exists.
      */
-    suspend fun saveFileToFolder(
+    override suspend fun saveFileToFolder(
         sourceUri: Uri,
         destinationFolderUri: Uri,
         desiredFileName: String,
@@ -181,14 +182,127 @@ class SafStorageManager(private val context: Context) {
     /**
      * Deletes a SAF document (used for rollback or file management).
      */
-    suspend fun deleteDocument(documentUri: Uri): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun deleteDocument(documentUri: Uri): Boolean = withContext(Dispatchers.IO) {
+        deleteDocumentBlocking(documentUri)
+    }
+
+    suspend fun previewFolderDeletion(folderUri: Uri): AppResult<SafFolderSummary> =
+        withContext(Dispatchers.IO) {
+            try {
+                val nodes = collectFolderDeletionTree(folderUri)
+                AppResult.Success(summarizeSafTree(nodes.map { it.node }))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                AppResult.Error(
+                    "Unable to inspect this folder. No contents were deleted: ${e.localizedMessage ?: "Storage access failed."}",
+                    e
+                )
+            }
+        }
+
+    suspend fun deleteFolderRecursively(
+        folderUri: Uri,
+        expectedSummary: SafFolderSummary
+    ): AppResult<SafFolderDeletionReport> = withContext(Dispatchers.IO) {
         try {
-            DocumentsContract.deleteDocument(context.contentResolver, documentUri)
+            val tree = collectFolderDeletionTree(folderUri)
+            val documentsByUri = tree.associate { it.node.uri to it.document }
+            val report = executeSafFolderDeletion(
+                nodes = tree.map { it.node },
+                expectedSummary = expectedSummary
+            ) { node ->
+                val document = documentsByUri[node.uri]
+                    ?: throw IOException("A folder item became unavailable during deletion.")
+                deleteDocumentBlocking(document.uri)
+            }
+            if (report.contentsChanged) {
+                AppResult.Error(
+                    "The folder contents changed since confirmation. Review the updated contents and confirm again."
+                )
+            } else {
+                AppResult.Success(report)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            val doc = DocumentFile.fromSingleUri(context, documentUri)
-            doc?.delete() ?: false
+            AppResult.Error(
+                "Unable to delete the folder contents. Storage access may have been revoked: ${e.localizedMessage ?: "Unknown storage error."}",
+                e
+            )
         }
     }
+
+    private fun deleteDocumentBlocking(documentUri: Uri): Boolean {
+        val contractDeleted = try {
+            DocumentsContract.deleteDocument(context.contentResolver, documentUri)
+        } catch (_: Exception) {
+            false
+        }
+        if (contractDeleted) return true
+
+        return try {
+            DocumentFile.fromSingleUri(context, documentUri)?.delete() ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun collectFolderDeletionTree(folderUri: Uri): List<DocumentDeletionEntry> {
+        val root = DocumentFile.fromTreeUri(context, folderUri)
+            ?: DocumentFile.fromSingleUri(context, folderUri)
+            ?: throw IOException("The selected folder is inaccessible.")
+        if (!root.exists() || !root.isDirectory || !root.canRead() || !root.canWrite()) {
+            throw IOException("The selected folder cannot be read or deleted.")
+        }
+
+        val entries = mutableListOf<DocumentDeletionEntry>()
+        val pending = ArrayDeque<Pair<DocumentFile, String?>>()
+        val seenUris = mutableSetOf<String>()
+        pending.addLast(root to null)
+
+        while (pending.isNotEmpty()) {
+            val (document, parentUri) = pending.removeLast()
+            val uri = document.uri.toString()
+            if (!seenUris.add(uri)) {
+                throw IOException("The document provider returned a repeated folder entry.")
+            }
+            if (!document.exists()) {
+                throw IOException("A folder item is no longer available.")
+            }
+            val isDirectory = document.isDirectory
+            if (isDirectory && !document.canRead()) {
+                throw IOException("A nested folder cannot be read.")
+            }
+            if (!document.canWrite()) {
+                throw IOException("A folder item cannot be deleted with the current storage permission.")
+            }
+
+            entries += DocumentDeletionEntry(
+                node = SafDeletionNode(
+                    uri = uri,
+                    parentUri = parentUri,
+                    isDirectory = isDirectory,
+                    isReadable = !isDirectory || document.canRead(),
+                    canDelete = document.canWrite()
+                ),
+                document = document
+            )
+            if (isDirectory) {
+                val children = document.listFiles()
+                children.reversed().forEach { child ->
+                    pending.addLast(child to uri)
+                }
+            }
+        }
+        validateSafDeletionTree(entries.map { it.node })?.let { throw IOException(it) }
+        return entries
+    }
+
+    private data class DocumentDeletionEntry(
+        val node: SafDeletionNode,
+        val document: DocumentFile
+    )
 }
 
 data class SavedDocumentResult(

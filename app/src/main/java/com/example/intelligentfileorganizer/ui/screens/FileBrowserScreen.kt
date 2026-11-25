@@ -69,7 +69,8 @@ import com.example.intelligentfileorganizer.viewmodel.FileBrowserViewModel
 fun FileBrowserScreen(
     viewModel: FileBrowserViewModel,
     onNavigateBack: () -> Unit,
-    onNavigateToSetup: () -> Unit = {}
+    onNavigateToSetup: () -> Unit = {},
+    onOpenFile: (FileItem) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -91,12 +92,57 @@ fun FileBrowserScreen(
         FileDetailDialog(
             file = selectedFile,
             onDismiss = { viewModel.selectFileForDetails(null) },
+            onOpenClicked = {
+                viewModel.selectFileForDetails(null)
+                onOpenFile(selectedFile)
+            },
             onRenameClicked = {
                 renamingFile = selectedFile
                 newFileName = FileNameUtils.stripExtension(selectedFile.storedName)
             },
             onDeleteClicked = {
                 viewModel.deleteFile(selectedFile.id)
+            }
+        )
+    }
+
+    uiState.pendingFolderDeletion?.let { pending ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!uiState.isDeletingFolder) viewModel.cancelFolderDeletion()
+            },
+            shape = RoundedCornerShape(18.dp),
+            title = { Text("Delete ${pending.folder.name}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (pending.summary.fileCount == 0 && pending.summary.nestedFolderCount == 0) {
+                        Text("This folder is empty.")
+                    } else {
+                        Text(
+                            "This folder contains ${pending.summary.fileCount} files and " +
+                                "${pending.summary.nestedFolderCount} nested folders, including their contents."
+                        )
+                    }
+                    Text(
+                        "Deleting it will permanently remove the folder and its contents from the selected storage location."
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !uiState.isDeletingFolder,
+                    onClick = viewModel::confirmFolderDeletion
+                ) {
+                    Text(if (uiState.isDeletingFolder) "Deleting…" else "Delete folder and contents")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !uiState.isDeletingFolder,
+                    onClick = viewModel::cancelFolderDeletion
+                ) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -174,6 +220,16 @@ fun FileBrowserScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (uiState.isPreparingFolderDeletion) {
+                    item {
+                        Text(
+                            text = "Checking folder contents…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
                 // Permission Revocation Warning
                 if (uiState.isPermissionLost) {
                     item {
@@ -273,7 +329,8 @@ fun FileBrowserScreen(
                     items(uiState.filteredSubfolders) { folder ->
                         FolderItemView(
                             folder = folder,
-                            onClick = { viewModel.openFolder(folder) }
+                            onClick = { viewModel.openFolder(folder) },
+                            onDelete = { viewModel.prepareFolderDeletion(folder) }
                         )
                     }
                 }

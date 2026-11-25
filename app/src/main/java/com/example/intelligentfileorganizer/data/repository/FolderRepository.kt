@@ -5,6 +5,7 @@ import com.example.intelligentfileorganizer.data.local.dao.FolderDao
 import com.example.intelligentfileorganizer.data.local.entity.FolderEntity
 import com.example.intelligentfileorganizer.domain.model.FolderItem
 import com.example.intelligentfileorganizer.storage.SafStorageManager
+import com.example.intelligentfileorganizer.storage.SafFolderSummary
 import com.example.intelligentfileorganizer.util.AppResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -33,6 +34,21 @@ class FolderRepository(
             subfolders = folderDao.countSubfolders(entity.id),
             files = folderDao.countFilesInFolder(entity.id)
         )
+    }
+
+    suspend fun getAllFoldersWithPaths(): List<FolderItem> {
+        return folderDao.getAllFolders().map { entity ->
+            entity.toDomain(
+                subfolders = folderDao.countSubfolders(entity.id),
+                files = folderDao.countFilesInFolder(entity.id)
+            ).copy(readablePath = getReadablePath(entity.id))
+        }
+    }
+
+    suspend fun previewFolderDeletion(folderId: Long): AppResult<SafFolderSummary> {
+        val entity = folderDao.getFolderById(folderId)
+            ?: return AppResult.Error("The selected folder could not be found.")
+        return safStorageManager.previewFolderDeletion(Uri.parse(entity.documentUri))
     }
 
     suspend fun createFolder(name: String, parentId: Long?): AppResult<FolderItem> {

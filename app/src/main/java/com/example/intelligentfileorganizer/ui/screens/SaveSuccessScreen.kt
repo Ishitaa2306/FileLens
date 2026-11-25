@@ -37,7 +37,9 @@ import com.example.intelligentfileorganizer.domain.model.FileItem
 fun SaveSuccessScreen(
     savedFile: FileItem,
     folderPath: String,
+    analysisWarning: String?,
     onBrowseFolder: () -> Unit,
+    onOpenSavedFile: () -> Unit,
     onImportAnother: () -> Unit,
     onGoHome: () -> Unit
 ) {
@@ -115,6 +117,14 @@ fun SaveSuccessScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                     )
+                    if (!analysisWarning.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Analysis notice: $analysisWarning",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
 
@@ -131,6 +141,18 @@ fun SaveSuccessScreen(
                 )
             ) {
                 Text(stringResource(R.string.view_in_browser), fontWeight = FontWeight.SemiBold)
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = onOpenSavedFile,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Open in FileLens", fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(modifier = Modifier.height(12.dp))

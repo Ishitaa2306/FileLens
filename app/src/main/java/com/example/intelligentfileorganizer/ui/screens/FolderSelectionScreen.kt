@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.intelligentfileorganizer.R
 import com.example.intelligentfileorganizer.domain.model.FileItem
+import com.example.intelligentfileorganizer.domain.analyzer.DocumentAnalysisResult
 import com.example.intelligentfileorganizer.storage.IncomingMetadata
 import com.example.intelligentfileorganizer.ui.components.AppTopBar
 import com.example.intelligentfileorganizer.ui.components.CreateFolderDialog
@@ -60,8 +61,9 @@ fun FolderSelectionScreen(
     viewModel: FolderViewModel,
     incomingMetadata: IncomingMetadata,
     desiredFileName: String,
+    extractionResult: DocumentAnalysisResult?,
     onNavigateBack: () -> Unit,
-    onSaveSuccess: (FileItem, folderPath: String) -> Unit
+    onSaveSuccess: (FileItem, folderPath: String, analysisWarning: String?) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -71,8 +73,9 @@ fun FolderSelectionScreen(
         val saved = uiState.savedFile
         if (saved != null) {
             val path = uiState.breadcrumbPath
+            val warning = uiState.analysisWarning
             viewModel.clearSavedFile()
-            onSaveSuccess(saved, path)
+            onSaveSuccess(saved, path, warning)
         }
     }
 
@@ -136,7 +139,11 @@ fun FolderSelectionScreen(
 
                         Button(
                             onClick = {
-                                viewModel.saveFileToCurrentFolder(incomingMetadata, desiredFileName)
+                                viewModel.saveFileToCurrentFolder(
+                                    incomingMetadata,
+                                    desiredFileName,
+                                    extractionResult
+                                )
                             },
                             enabled = uiState.currentFolder != null && !uiState.isSavingFile,
                             modifier = Modifier
@@ -159,7 +166,7 @@ fun FolderSelectionScreen(
     ) { paddingValues ->
         if (uiState.isSavingFile) {
             LoadingIndicator(
-                message = "Saving '$desiredFileName' into ${uiState.currentFolder?.name}...",
+                message = "Saving and analyzing '$desiredFileName'...",
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)

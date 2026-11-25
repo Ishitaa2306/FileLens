@@ -17,7 +17,8 @@ import androidx.room.PrimaryKey
     ],
     indices = [
         Index(value = ["folderId"]),
-        Index(value = ["documentUri"], unique = true)
+        Index(value = ["documentUri"], unique = true),
+        Index(value = ["sourceKey"], unique = true)
     ]
 )
 data class FileEntity(
@@ -32,6 +33,7 @@ data class FileEntity(
     val documentId: String,
     val folderId: Long,
     val importedAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val sourceKey: String? = null
 )
 

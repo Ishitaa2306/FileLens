@@ -46,6 +46,13 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -63,6 +70,7 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.documentfile)
+    implementation(libs.androidx.work.runtime.ktx)
 
     // Room
     implementation(libs.androidx.room.runtime)
@@ -77,11 +85,16 @@ dependencies {
     implementation(libs.mlkit.text.recognition)
     implementation(libs.pdfbox.android)
     implementation(libs.androidx.exifinterface)
+    implementation("com.aspose:aspose-words:${libs.versions.asposeWordsAndroid.get()}:android.via.java")
+    implementation("com.aspose:aspose-cells:${libs.versions.asposeCellsAndroid.get()}:android.via.java")
+    implementation("com.aspose:aspose-slides:${libs.versions.asposeSlidesAndroid.get()}:android.via.java")
 
     // Coil (Image Preview)
     implementation(libs.coil.compose)
 
     testImplementation(libs.junit)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.robolectric)
     debugImplementation(libs.androidx.ui.tooling)
 }
 

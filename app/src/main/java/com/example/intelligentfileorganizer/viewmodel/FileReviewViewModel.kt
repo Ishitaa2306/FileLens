@@ -57,11 +57,13 @@ class FileReviewViewModel(
 ) : ViewModel() {
 
     private var ocrJob: Job? = null
+    private var latestAnalysisResult: DocumentAnalysisResult? = null
     private val _uiState = MutableStateFlow(FileReviewUiState())
     val uiState: StateFlow<FileReviewUiState> = _uiState.asStateFlow()
 
     fun setIncomingMetadata(metadata: IncomingMetadata) {
         cancelOcr()
+        latestAnalysisResult = null
         val baseName = FileNameUtils.stripExtension(metadata.displayName)
         _uiState.update {
             it.copy(
@@ -101,6 +103,7 @@ class FileReviewViewModel(
             }
             try {
                 val result = documentAnalyzer.analyze(metadata.uri, metadata.mimeType)
+                latestAnalysisResult = result
                 val nextState = mapResultToUiState(result)
                 _uiState.update { it.copy(ocrUiState = nextState) }
             } catch (ce: CancellationException) {
@@ -115,8 +118,11 @@ class FileReviewViewModel(
 
     fun cancelOcr() {
         ocrJob?.cancel()
+        latestAnalysisResult = null
         _uiState.update { it.copy(ocrUiState = OcrUiState.Idle) }
     }
+
+    fun latestExtractionResult(): DocumentAnalysisResult? = latestAnalysisResult
 
     private fun mapResultToUiState(result: DocumentAnalysisResult): OcrUiState {
         return when (result.status) {
