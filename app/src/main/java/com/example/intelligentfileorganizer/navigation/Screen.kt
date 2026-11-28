@@ -6,5 +6,5 @@ sealed class Screen(val route: String) {
     object FileBrowser : Screen("file_browser")
     object FileViewer : Screen("file_viewer")
     object OrganizationHistory : Screen("organization_history")
+    object RecycleBin : Screen("recycle_bin")
 }
-

@@ -391,7 +391,8 @@ class AutomaticOrganizationRepository(
                     metadata = metadata,
                     desiredFileName = metadata.displayName,
                     targetFolderId = destination.id,
-                    sourceKey = sourceKey
+                    sourceKey = sourceKey,
+                    originalSourceUri = metadata.uri.toString()
                 )
             ) {
                 is AppResult.Success -> {

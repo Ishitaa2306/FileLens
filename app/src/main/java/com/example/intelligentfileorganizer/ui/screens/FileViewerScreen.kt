@@ -38,11 +38,40 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
-import androidx.compose.material.icons.automirrored.filled.RotateRight
+import android.content.Intent
+import android.print.PrintAttributes
+import android.print.PrintManager
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.intelligentfileorganizer.domain.model.FileItem
+import com.example.intelligentfileorganizer.domain.model.RetentionDuration
+import com.example.intelligentfileorganizer.viewmodel.FileViewerViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -111,76 +140,612 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileViewerScreen(
     documentUri: String,
     fileName: String,
     mimeType: String,
+    viewModel: FileViewerViewModel? = null,
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val previewKind = remember(mimeType, fileName) {
-        resolveFilePreviewKind(mimeType, fileName)
+    val actualViewModel = viewModel ?: androidx.lifecycle.viewmodel.compose.viewModel(factory = com.example.intelligentfileorganizer.viewmodel.AppViewModelProvider.Factory)
+    val uiState by actualViewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(documentUri, fileName, mimeType) {
+        actualViewModel.initialize(documentUri, fileName, mimeType)
+    }
+
+    LaunchedEffect(uiState.message) {
+        uiState.message?.let {
+            snackbarHostState.showSnackbar(it)
+            actualViewModel.clearMessages()
+        }
+    }
+    LaunchedEffect(uiState.errorMessage) {
+        uiState.errorMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            actualViewModel.clearMessages()
+        }
+    }
+
+    val displayFileName = uiState.currentFileName.ifEmpty { fileName }
+    val displayUri = uiState.currentDocumentUri.ifEmpty { documentUri }
+    val displayMimeType = uiState.currentMimeType.ifEmpty { mimeType }
+
+    val previewKind = remember(displayMimeType, displayFileName) {
+        resolveFilePreviewKind(displayMimeType, displayFileName)
+    }
+
+    var showMenu by remember { mutableStateOf(false) }
+    var showAboutSheet by remember { mutableStateOf(false) }
+    var showTimerDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+
+    fun shareFile() {
+        try {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = displayMimeType.ifEmpty { "*/*" }
+                putExtra(Intent.EXTRA_STREAM, Uri.parse(displayUri))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Share Document"))
+        } catch (e: Exception) {
+            Log.e("FileViewer", "Share failed", e)
+        }
+    }
+
+    fun printFile() {
+        try {
+            val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+            val jobName = "FileLens - $displayFileName"
+            if (previewKind == FilePreviewKind.PDF) {
+                printManager?.print(
+                    jobName,
+                    object : android.print.PrintDocumentAdapter() {
+                        override fun onLayout(
+                            oldAttributes: PrintAttributes?,
+                            newAttributes: PrintAttributes?,
+                            cancellationSignal: android.os.CancellationSignal?,
+                            callback: LayoutResultCallback?,
+                            extras: android.os.Bundle?
+                        ) {
+                            if (cancellationSignal?.isCanceled == true) {
+                                callback?.onLayoutCancelled()
+                                return
+                            }
+                            val pdi = android.print.PrintDocumentInfo.Builder(jobName)
+                                .setContentType(android.print.PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                                .build()
+                            callback?.onLayoutFinished(pdi, true)
+                        }
+
+                        override fun onWrite(
+                            pages: Array<out android.print.PageRange>?,
+                            destination: ParcelFileDescriptor?,
+                            cancellationSignal: android.os.CancellationSignal?,
+                            callback: WriteResultCallback?
+                        ) {
+                            try {
+                                context.contentResolver.openInputStream(Uri.parse(displayUri))?.use { input ->
+                                    java.io.FileOutputStream(destination?.fileDescriptor).use { output ->
+                                        input.copyTo(output)
+                                    }
+                                }
+                                callback?.onWriteFinished(arrayOf(android.print.PageRange.ALL_PAGES))
+                            } catch (e: Exception) {
+                                callback?.onWriteFailed(e.message)
+                            }
+                        }
+                    },
+                    PrintAttributes.Builder().build()
+                )
+            } else {
+                shareFile()
+            }
+        } catch (e: Exception) {
+            Log.e("FileViewer", "Print failed", e)
+        }
     }
 
     Scaffold(
         topBar = {
             AppTopBar(
-                title = fileName,
+                title = displayFileName,
                 canNavigateBack = true,
-                onNavigateBack = onNavigateBack
+                onNavigateBack = onNavigateBack,
+                actions = {
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                        }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("About") },
+                                onClick = {
+                                    showMenu = false
+                                    showAboutSheet = true
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Info, contentDescription = null)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Set Timer") },
+                                onClick = {
+                                    showMenu = false
+                                    showTimerDialog = true
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Timer, contentDescription = null)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Rename") },
+                                onClick = {
+                                    showMenu = false
+                                    showRenameDialog = true
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Edit, contentDescription = null)
+                                }
+                            )
+                        }
+                    }
+                }
             )
         },
+        bottomBar = {
+            ViewerBottomToolbar(
+                previewKind = previewKind,
+                onShare = { shareFile() },
+                onPrint = { printFile() }
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
-        when (previewKind) {
-            FilePreviewKind.PDF -> PdfViewer(
-                documentUri = documentUri,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-            )
-            FilePreviewKind.IMAGE -> ImageViewer(
-                context = context,
-                documentUri = documentUri,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-            )
-            FilePreviewKind.TEXT -> TextViewer(
-                context = context,
-                documentUri = documentUri,
-                fileName = fileName,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-            )
-            FilePreviewKind.WORD,
-            FilePreviewKind.PRESENTATION -> OfficePdfViewer(
-                context = context,
-                documentUri = documentUri,
-                fileName = fileName,
-                kind = previewKind,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-            )
-            FilePreviewKind.SPREADSHEET -> SpreadsheetViewer(
-                context = context,
-                documentUri = documentUri,
-                fileName = fileName,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-            )
-            FilePreviewKind.UNSUPPORTED -> UnsupportedPreview(
-                mimeType = mimeType,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) {
+            when (previewKind) {
+                FilePreviewKind.PDF -> PdfViewer(
+                    documentUri = displayUri,
+                    modifier = Modifier.fillMaxSize()
+                )
+                FilePreviewKind.IMAGE -> ImageViewer(
+                    context = context,
+                    documentUri = displayUri,
+                    modifier = Modifier.fillMaxSize()
+                )
+                FilePreviewKind.TEXT -> TextViewer(
+                    context = context,
+                    documentUri = displayUri,
+                    fileName = displayFileName,
+                    modifier = Modifier.fillMaxSize()
+                )
+                FilePreviewKind.WORD,
+                FilePreviewKind.PRESENTATION -> OfficePdfViewer(
+                    context = context,
+                    documentUri = displayUri,
+                    fileName = displayFileName,
+                    kind = previewKind,
+                    modifier = Modifier.fillMaxSize()
+                )
+                FilePreviewKind.SPREADSHEET -> SpreadsheetViewer(
+                    context = context,
+                    documentUri = displayUri,
+                    fileName = displayFileName,
+                    modifier = Modifier.fillMaxSize()
+                )
+                FilePreviewKind.UNSUPPORTED -> UnsupportedPreview(
+                    mimeType = displayMimeType,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
+
+    if (showAboutSheet) {
+        AboutDocumentSheet(
+            fileItem = uiState.fileItem,
+            currentFileName = displayFileName,
+            currentMimeType = displayMimeType,
+            onDismiss = { showAboutSheet = false },
+            onSetTimerClick = {
+                showAboutSheet = false
+                showTimerDialog = true
+            }
+        )
+    }
+
+    if (showTimerDialog) {
+        SetTimerDialog(
+            currentDurationLabel = uiState.fileItem?.retentionDuration,
+            onDismiss = { showTimerDialog = false },
+            onConfirm = { duration ->
+                showTimerDialog = false
+                actualViewModel.setRetentionTimer(duration)
+            }
+        )
+    }
+
+    if (showRenameDialog) {
+        RenameFileDialog(
+            currentName = displayFileName,
+            onDismiss = { showRenameDialog = false },
+            onConfirm = { newName ->
+                showRenameDialog = false
+                actualViewModel.renameFile(newName) {}
+            }
+        )
+    }
+}
+
+@Composable
+private fun ViewerBottomToolbar(
+    previewKind: FilePreviewKind,
+    onShare: () -> Unit,
+    onPrint: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when (previewKind) {
+                FilePreviewKind.IMAGE -> {
+                    TextButton(onClick = onShare) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share")
+                    }
+                    TextButton(onClick = onPrint) {
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Print")
+                    }
+                }
+                FilePreviewKind.PDF -> {
+                    TextButton(onClick = onShare) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share")
+                    }
+                    TextButton(onClick = onPrint) {
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Print")
+                    }
+                }
+                else -> {
+                    TextButton(onClick = onShare) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share")
+                    }
+                    TextButton(onClick = onPrint) {
+                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Print")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AboutDocumentSheet(
+    fileItem: FileItem?,
+    currentFileName: String,
+    currentMimeType: String,
+    onDismiss: () -> Unit,
+    onSetTimerClick: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val dateFormat = remember { SimpleDateFormat("dd MMMM yyyy, HH:mm", Locale.getDefault()) }
+    val simpleDate = remember { SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text(
+                text = "Document Details",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(12.dp))
+
+            AboutDetailItem(label = "Document", value = currentFileName)
+            AboutDetailItem(label = "File type", value = currentMimeType.ifEmpty { "Unknown" })
+            AboutDetailItem(
+                label = "File size",
+                value = if (fileItem != null && fileItem.sizeBytes > 0) formatFileSize(fileItem.sizeBytes) else "Unknown"
+            )
+            AboutDetailItem(
+                label = "Saved on",
+                value = if (fileItem != null) simpleDate.format(Date(fileItem.importedAt)) else "Unknown"
+            )
+            AboutDetailItem(
+                label = "Original folder",
+                value = fileItem?.folderPath?.ifEmpty { "Root" } ?: "Managed storage"
+            )
+
+            if (fileItem?.isInRecycleBin == true) {
+                Spacer(Modifier.height(8.dp))
+                AboutDetailItem(
+                    label = "Recycle Bin Status",
+                    value = "Moved to Recycle Bin on ${fileItem.recycledAt?.let { dateFormat.format(Date(it)) } ?: "Unknown"}"
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(16.dp))
+
+            Text(
+                text = "Retention Details",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(12.dp))
+
+            val duration = fileItem?.retentionDuration
+            val expiry = fileItem?.expiryTimestamp
+            val now = System.currentTimeMillis()
+
+            if (duration == null || duration.isEmpty()) {
+                Text(
+                    text = "No retention timer configured.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onSetTimerClick) {
+                    Text("Set Retention Timer")
+                }
+            } else if (duration.equals("Forever", ignoreCase = true)) {
+                AboutDetailItem(label = "Retention period", value = "Forever – No expiry")
+                AboutDetailItem(label = "Expiry status", value = "Kept permanently")
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onSetTimerClick) {
+                    Text("Change Retention Timer")
+                }
+            } else if (expiry != null && now >= expiry) {
+                AboutDetailItem(label = "Retention period", value = duration)
+                AboutDetailItem(label = "Expires on", value = dateFormat.format(Date(expiry)))
+                AboutDetailItem(label = "Retention status", value = "Retention period ended – Awaiting your decision")
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onSetTimerClick) {
+                    Text("Change Retention Timer")
+                }
+            } else if (expiry != null) {
+                val remainingMs = expiry - now
+                val remainingDays = (remainingMs / (1000 * 60 * 60 * 24)).coerceAtLeast(0)
+                val remainingHours = ((remainingMs / (1000 * 60 * 60)) % 24).coerceAtLeast(0)
+                val remainingStr = if (remainingDays > 0) "$remainingDays days" else "$remainingHours hours"
+
+                AboutDetailItem(label = "Retention period", value = duration)
+                AboutDetailItem(label = "Expires on", value = dateFormat.format(Date(expiry)))
+                AboutDetailItem(label = "Expiry status", value = "Active")
+                AboutDetailItem(label = "Time remaining", value = remainingStr)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onSetTimerClick) {
+                    Text("Change Retention Timer")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutDetailItem(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.padding(start = 16.dp)
+        )
+    }
+}
+
+@Composable
+fun SetTimerDialog(
+    currentDurationLabel: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (RetentionDuration) -> Unit
+) {
+    val options = listOf(
+        RetentionDuration.ONE_DAY,
+        RetentionDuration.THREE_DAYS,
+        RetentionDuration.ONE_WEEK,
+        RetentionDuration.TWO_WEEKS,
+        RetentionDuration.ONE_MONTH,
+        RetentionDuration.TWO_MONTHS,
+        RetentionDuration.FOREVER
+    )
+
+    var selected by remember {
+        mutableStateOf(
+            options.firstOrNull { it.label.equals(currentDurationLabel, ignoreCase = true) } ?: RetentionDuration.ONE_DAY
+        )
+    }
+
+    val previewExpiry = remember(selected) {
+        val now = System.currentTimeMillis()
+        when {
+            selected == RetentionDuration.FOREVER -> "No expiry"
+            selected.days != null -> {
+                val exp = now + java.util.concurrent.TimeUnit.DAYS.toMillis(selected.days!!.toLong())
+                SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date(exp))
+            }
+            selected.months != null -> {
+                val cal = java.util.Calendar.getInstance()
+                cal.timeInMillis = now
+                cal.add(java.util.Calendar.MONTH, selected.months!!)
+                SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(cal.time)
+            }
+            else -> ""
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Set Retention Timer") },
+        text = {
+            Column {
+                options.forEach { option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selected = option }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = (selected == option),
+                            onClick = { selected = option }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Expires on: $previewExpiry",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(selected) }) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun RenameFileDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    val extension = currentName.substringAfterLast('.', "")
+    val baseName = currentName.substringBeforeLast('.')
+    var nameInput by remember { mutableStateOf(baseName) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename Document") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = {
+                        nameInput = it
+                        errorText = null
+                    },
+                    label = { Text("File Name") },
+                    singleLine = true,
+                    isError = errorText != null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (extension.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Extension: .$extension",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (errorText != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = errorText!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = nameInput.trim()
+                    if (trimmed.isEmpty()) {
+                        errorText = "File name cannot be empty."
+                    } else if (trimmed.contains(Regex("[/\\\\:*?\"<>|]"))) {
+                        errorText = "Invalid character in file name."
+                    } else {
+                        val fullName = if (extension.isNotEmpty()) "$trimmed.$extension" else trimmed
+                        onConfirm(fullName)
+                    }
+                }
+            ) {
+                Text("Rename")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    val units = arrayOf("B", "KB", "MB", "GB")
+    val digitGroups = (Math.log10(bytes.toDouble()) / Math.log10(1024.0)).toInt()
+    return String.format(Locale.getDefault(), "%.1f %s", bytes / Math.pow(1024.0, digitGroups.toDouble()), units[digitGroups])
 }
 
 @Composable
@@ -427,13 +992,8 @@ private fun PdfPage(
             }
         }
 
-        DisposableEffect(pageState) {
-            onDispose {
-                (pageState as? PdfPageState.Ready)?.page?.bitmap?.let { bitmap ->
-                    if (!bitmap.isRecycled) bitmap.recycle()
-                }
-            }
-        }
+        // Keep bitmap alive for GC to handle cleanly; do not manually recycle in onDispose
+        // while Compose drawing pass is still in flight on Android canvas
 
         when (val state = pageState) {
             PdfPageState.Loading -> Box(
@@ -592,13 +1152,8 @@ private fun ImageViewer(
         }
     }
 
-    DisposableEffect(loadState) {
-        onDispose {
-            (loadState as? ImageLoadState.Ready)?.bitmap?.let { bitmap ->
-                if (!bitmap.isRecycled) bitmap.recycle()
-            }
-        }
-    }
+        // Keep bitmap alive for GC to handle cleanly; do not manually recycle in onDispose
+        // while Compose drawing pass is still in flight on Android canvas
 
     when (val state = loadState) {
         ImageLoadState.Loading -> ViewerLoading(modifier)

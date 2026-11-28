@@ -47,6 +47,19 @@ object AppViewModelProvider {
         }
         initializer {
             val app = fileOrganizerApp()
+            FileViewerViewModel(
+                fileRepository = app.container.fileRepository,
+                retentionScheduler = app.container.retentionScheduler
+            )
+        }
+        initializer {
+            val app = fileOrganizerApp()
+            RecycleBinViewModel(
+                fileRepository = app.container.fileRepository
+            )
+        }
+        initializer {
+            val app = fileOrganizerApp()
             OrganizationHistoryViewModel(
                 automaticOrganizationRepository = app.container.automaticOrganizationRepository,
                 folderRepository = app.container.folderRepository

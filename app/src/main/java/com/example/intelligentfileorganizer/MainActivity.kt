@@ -19,6 +19,8 @@ import com.example.intelligentfileorganizer.ui.theme.IntelligentFileOrganizerThe
 class MainActivity : ComponentActivity() {
 
     private var incomingFileUri by mutableStateOf<Uri?>(null)
+    private var incomingFileName by mutableStateOf<String?>(null)
+    private var incomingMimeType by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,8 +33,12 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     AppNavigation(
                         incomingUri = incomingFileUri,
+                        initialFileName = incomingFileName,
+                        initialMimeType = incomingMimeType,
                         onIncomingUriConsumed = {
                             incomingFileUri = null
+                            incomingFileName = null
+                            incomingMimeType = null
                         }
                     )
                 }
@@ -49,24 +55,34 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
 
+        var targetUri: Uri? = null
         when (intent.action) {
             Intent.ACTION_SEND -> {
-                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
                 }
-                if (uri != null) {
-                    incomingFileUri = uri
-                }
             }
             Intent.ACTION_VIEW -> {
-                val uri = intent.data
-                if (uri != null) {
-                    incomingFileUri = uri
-                }
+                targetUri = intent.data
             }
+        }
+
+        if (targetUri != null) {
+            try {
+                // Try to take persistable URI permission if available
+                contentResolver.takePersistableUriPermission(
+                    targetUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+
+            val metadata = (application as? FileOrganizerApp)?.container?.fileMetadataReader?.readMetadata(targetUri)
+            incomingFileUri = targetUri
+            incomingFileName = metadata?.displayName ?: (targetUri.lastPathSegment?.substringAfterLast('/') ?: "Document")
+            incomingMimeType = metadata?.mimeType ?: intent.type ?: ""
         }
     }
 }

@@ -2,6 +2,7 @@ package com.example.intelligentfileorganizer.data.repository
 
 import android.net.Uri
 import android.util.Log
+import com.example.intelligentfileorganizer.data.local.dao.StorageConfigDao
 import com.example.intelligentfileorganizer.data.local.dao.FileDao
 import com.example.intelligentfileorganizer.data.local.dao.FolderDao
 import com.example.intelligentfileorganizer.data.local.dao.OrganizationActivityDao
@@ -28,7 +29,8 @@ class FileRepository(
     private val safStorageManager: SafStorageManager,
     private val analysisRepository: AnalysisRepository,
     private val fileMoveStorage: FileMoveStorage = safStorageManager,
-    private val organizationActivityDao: OrganizationActivityDao? = null
+    private val organizationActivityDao: OrganizationActivityDao? = null,
+    private val storageConfigDao: StorageConfigDao? = null
 ) {
 
     fun observeRecentFiles(limit: Int = 10): Flow<List<FileItem>> {
@@ -78,7 +80,8 @@ class FileRepository(
         metadata: IncomingMetadata,
         desiredFileName: String,
         targetFolderId: Long,
-        sourceKey: String? = null
+        sourceKey: String? = null,
+        originalSourceUri: String? = null
     ): AppResult<FileItem> {
         val folderEntity = folderDao.getFolderById(targetFolderId)
             ?: return AppResult.Error("Selected folder could not be found.")
@@ -116,7 +119,8 @@ class FileRepository(
             folderId = targetFolderId,
             importedAt = System.currentTimeMillis(),
             updatedAt = System.currentTimeMillis(),
-            sourceKey = sourceKey
+            sourceKey = sourceKey,
+            originalSourceUri = originalSourceUri ?: metadata.uri.toString()
         )
 
         val insertedId = try {
@@ -396,8 +400,180 @@ class FileRepository(
             folderId = folderId,
             folderPath = folderPath,
             importedAt = importedAt,
-            updatedAt = updatedAt
+            updatedAt = updatedAt,
+            sourceKey = sourceKey,
+            retentionDuration = retentionDuration,
+            expiryTimestamp = expiryTimestamp,
+            retentionStatus = retentionStatus,
+            reminderStatus = reminderStatus,
+            lastReminderTimestamp = lastReminderTimestamp,
+            isInRecycleBin = isInRecycleBin,
+            recycledAt = recycledAt,
+            originalFolderId = originalFolderId,
+            originalFolderPath = originalFolderPath,
+            originalSourceUri = originalSourceUri
         )
+    }
+
+    suspend fun getOrCreateRecycleBinFolder(): FolderEntity? {
+        val rootFolders = folderDao.getRootFolders()
+        val existing = rootFolders.firstOrNull { it.name.equals(SafStorageManager.RECYCLE_BIN_FOLDER_NAME, ignoreCase = true) }
+        if (existing != null) return existing
+
+        val config = storageConfigDao?.getStorageConfig() ?: return null
+        val treeUri = Uri.parse(config.treeUri)
+        when (val binResult = safStorageManager.getOrCreateRecycleBinDirectory(treeUri)) {
+            is AppResult.Success -> {
+                val binDoc = binResult.data
+                val entity = FolderEntity(
+                    name = SafStorageManager.RECYCLE_BIN_FOLDER_NAME,
+                    parentId = null,
+                    documentId = binDoc.uri.toString(),
+                    documentUri = binDoc.uri.toString()
+                )
+                val id = folderDao.insertFolder(entity)
+                return entity.copy(id = id)
+            }
+            else -> return null
+        }
+    }
+
+    suspend fun setRetentionTimer(fileId: Long, duration: com.example.intelligentfileorganizer.domain.model.RetentionDuration): AppResult<FileItem> {
+        val entity = fileDao.getFileById(fileId) ?: return AppResult.Error("File record not found.")
+        val now = System.currentTimeMillis()
+        val expiryTime: Long? = when {
+            duration == com.example.intelligentfileorganizer.domain.model.RetentionDuration.FOREVER -> null
+            duration.days != null -> now + java.util.concurrent.TimeUnit.DAYS.toMillis(duration.days.toLong())
+            duration.months != null -> {
+                val cal = java.util.Calendar.getInstance()
+                cal.timeInMillis = now
+                cal.add(java.util.Calendar.MONTH, duration.months)
+                cal.timeInMillis
+            }
+            else -> null
+        }
+
+        val updated = entity.copy(
+            retentionDuration = duration.label,
+            expiryTimestamp = expiryTime,
+            retentionStatus = if (expiryTime == null) com.example.intelligentfileorganizer.domain.model.RetentionStatus.KEPT.name else com.example.intelligentfileorganizer.domain.model.RetentionStatus.ACTIVE.name,
+            updatedAt = now
+        )
+        fileDao.updateFile(updated)
+        val folderName = folderDao.getFolderById(updated.folderId)?.name.orEmpty()
+        return AppResult.Success(updated.toDomain(folderName))
+    }
+
+    suspend fun markFileKept(fileId: Long): AppResult<FileItem> {
+        val entity = fileDao.getFileById(fileId) ?: return AppResult.Error("File record not found.")
+        val updated = entity.copy(
+            retentionDuration = com.example.intelligentfileorganizer.domain.model.RetentionDuration.FOREVER.label,
+            expiryTimestamp = null,
+            retentionStatus = com.example.intelligentfileorganizer.domain.model.RetentionStatus.KEPT.name,
+            updatedAt = System.currentTimeMillis()
+        )
+        fileDao.updateFile(updated)
+        val folderName = folderDao.getFolderById(updated.folderId)?.name.orEmpty()
+        return AppResult.Success(updated.toDomain(folderName))
+    }
+
+    suspend fun recordRemindLater(fileId: Long, delayHours: Long = 24): AppResult<FileItem> {
+        val entity = fileDao.getFileById(fileId) ?: return AppResult.Error("File record not found.")
+        val now = System.currentTimeMillis()
+        val nextExpiry = now + java.util.concurrent.TimeUnit.HOURS.toMillis(delayHours)
+        val updated = entity.copy(
+            expiryTimestamp = nextExpiry,
+            reminderStatus = "REMIND_LATER",
+            lastReminderTimestamp = now,
+            retentionStatus = com.example.intelligentfileorganizer.domain.model.RetentionStatus.ACTIVE.name,
+            updatedAt = now
+        )
+        fileDao.updateFile(updated)
+        val folderName = folderDao.getFolderById(updated.folderId)?.name.orEmpty()
+        return AppResult.Success(updated.toDomain(folderName))
+    }
+
+    suspend fun moveToRecycleBin(fileId: Long): AppResult<FileItem> {
+        val entity = fileDao.getFileById(fileId) ?: return AppResult.Error("File not found.")
+        if (entity.isInRecycleBin) return AppResult.Success(entity.toDomain("Recycle Bin"))
+
+        val binFolder = getOrCreateRecycleBinFolder()
+            ?: return AppResult.Error("Failed to access or create Recycle Bin folder.")
+
+        val originalFolder = folderDao.getFolderById(entity.folderId)
+        val originalFolderName = originalFolder?.name ?: "Root"
+
+        val moveResult = moveFileToFolder(fileId, binFolder.id)
+        if (moveResult is AppResult.Error) {
+            return AppResult.Error("Failed to move file to Recycle Bin: ${moveResult.message}", moveResult.cause)
+        }
+
+        val updatedEntity = fileDao.getFileById(fileId) ?: return AppResult.Error("File missing after move.")
+        val finalEntity = updatedEntity.copy(
+            isInRecycleBin = true,
+            recycledAt = System.currentTimeMillis(),
+            originalFolderId = entity.folderId,
+            originalFolderPath = originalFolderName,
+            retentionStatus = com.example.intelligentfileorganizer.domain.model.RetentionStatus.RECYCLED.name,
+            expiryTimestamp = null
+        )
+        fileDao.updateFile(finalEntity)
+        return AppResult.Success(finalEntity.toDomain(binFolder.name))
+    }
+
+    suspend fun restoreFromRecycleBin(fileId: Long): AppResult<FileItem> {
+        val entity = fileDao.getFileById(fileId) ?: return AppResult.Error("File not found.")
+        if (!entity.isInRecycleBin) return AppResult.Success(entity.toDomain())
+
+        // Target folder is originalFolderId, or fallback to first available folder or root
+        val targetFolderId = entity.originalFolderId?.let { id ->
+            folderDao.getFolderById(id)?.id
+        } ?: folderDao.getRootFolders().firstOrNull { it.name != SafStorageManager.RECYCLE_BIN_FOLDER_NAME }?.id
+        ?: return AppResult.Error("No valid folder available to restore file to.")
+
+        val moveResult = moveFileToFolder(fileId, targetFolderId)
+        if (moveResult is AppResult.Error) {
+            return AppResult.Error("Failed to restore file: ${moveResult.message}", moveResult.cause)
+        }
+
+        val destinationFolder = folderDao.getFolderById(targetFolderId)
+        val updatedEntity = fileDao.getFileById(fileId) ?: return AppResult.Error("File missing after restore.")
+        val finalEntity = updatedEntity.copy(
+            isInRecycleBin = false,
+            recycledAt = null,
+            originalFolderId = null,
+            originalFolderPath = null,
+            retentionStatus = com.example.intelligentfileorganizer.domain.model.RetentionStatus.ACTIVE.name,
+            updatedAt = System.currentTimeMillis()
+        )
+        fileDao.updateFile(finalEntity)
+        return AppResult.Success(finalEntity.toDomain(destinationFolder?.name.orEmpty()))
+    }
+
+    fun observeRecycleBinFiles(): Flow<List<FileItem>> {
+        return fileDao.observeRecycleBinFiles().map { list ->
+            list.map { it.toDomain(folderPath = it.originalFolderPath.orEmpty().ifEmpty { "Original Folder" }) }
+        }
+    }
+
+    fun observeFileById(fileId: Long): Flow<FileItem?> {
+        return fileDao.observeFileById(fileId).map { entity ->
+            if (entity == null) null
+            else {
+                val folderName = folderDao.getFolderById(entity.folderId)?.name.orEmpty()
+                entity.toDomain(folderPath = folderName)
+            }
+        }
+    }
+
+    fun observeFileByDocumentUri(documentUri: String): Flow<FileItem?> {
+        return fileDao.observeFileByDocumentUri(documentUri).map { entity ->
+            if (entity == null) null
+            else {
+                val folderName = folderDao.getFolderById(entity.folderId)?.name.orEmpty()
+                entity.toDomain(folderPath = folderName)
+            }
+        }
     }
 
     private companion object {

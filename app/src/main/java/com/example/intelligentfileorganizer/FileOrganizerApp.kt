@@ -82,8 +82,13 @@ class AppContainer(private val application: Application) {
             folderDao = database.folderDao(),
             safStorageManager = safStorageManager,
             analysisRepository = analysisRepository,
-            organizationActivityDao = database.organizationActivityDao()
+            organizationActivityDao = database.organizationActivityDao(),
+            storageConfigDao = database.storageConfigDao()
         )
+    }
+
+    val retentionScheduler: com.example.intelligentfileorganizer.retention.RetentionScheduler by lazy {
+        com.example.intelligentfileorganizer.retention.RetentionScheduler(application)
     }
 
     val analysisRepository: AnalysisRepository by lazy {

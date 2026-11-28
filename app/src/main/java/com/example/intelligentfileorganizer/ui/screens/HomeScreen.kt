@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
@@ -77,6 +79,7 @@ fun HomeScreen(
     onNavigateToSetup: () -> Unit,
     onNavigateToBrowser: () -> Unit,
     onNavigateToHistory: () -> Unit,
+    onNavigateToRecycleBin: () -> Unit = {},
     onOpenFile: (FileItem) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -135,6 +138,13 @@ fun HomeScreen(
                 title = stringResource(R.string.home_title),
                 canNavigateBack = false,
                 actions = {
+                    IconButton(onClick = onNavigateToRecycleBin) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Recycle Bin",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
                     IconButton(onClick = onNavigateToHistory) {
                         Box {
                             Icon(

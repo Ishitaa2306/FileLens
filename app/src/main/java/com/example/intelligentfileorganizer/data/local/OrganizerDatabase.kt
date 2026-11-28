@@ -22,7 +22,7 @@ import com.example.intelligentfileorganizer.data.local.entity.OrganizationActivi
         FileEntity::class,
         OrganizationActivityEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class OrganizerDatabase : RoomDatabase() {
@@ -75,6 +75,24 @@ abstract class OrganizerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `files` ADD COLUMN `retentionDuration` TEXT")
+                database.execSQL("ALTER TABLE `files` ADD COLUMN `expiryTimestamp` INTEGER")
+                database.execSQL("ALTER TABLE `files` ADD COLUMN `retentionStatus` TEXT NOT NULL DEFAULT 'ACTIVE'")
+                database.execSQL("ALTER TABLE `files` ADD COLUMN `reminderStatus` TEXT NOT NULL DEFAULT 'NONE'")
+                database.execSQL("ALTER TABLE `files` ADD COLUMN `lastReminderTimestamp` INTEGER")
+                database.execSQL("ALTER TABLE `files` ADD COLUMN `isInRecycleBin` INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE `files` ADD COLUMN `recycledAt` INTEGER")
+                database.execSQL("ALTER TABLE `files` ADD COLUMN `originalFolderId` INTEGER")
+                database.execSQL("ALTER TABLE `files` ADD COLUMN `originalFolderPath` TEXT")
+                database.execSQL("ALTER TABLE `files` ADD COLUMN `originalSourceUri` TEXT")
+
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_files_isInRecycleBin` ON `files` (`isInRecycleBin`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_files_expiryTimestamp` ON `files` (`expiryTimestamp`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: OrganizerDatabase? = null
 
@@ -85,7 +103,7 @@ abstract class OrganizerDatabase : RoomDatabase() {
                     OrganizerDatabase::class.java,
                     "organizer.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                 INSTANCE = instance
                 instance

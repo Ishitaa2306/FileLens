@@ -16,6 +16,31 @@ open class SafStorageManager(private val context: Context) : FileMoveStorage {
 
     companion object {
         const val ROOT_DIRECTORY_NAME = "Intelligent File Organizer"
+        const val RECYCLE_BIN_FOLDER_NAME = "Recycle Bin"
+    }
+
+    /**
+     * Gets or creates the Recycle Bin directory inside the app root directory.
+     */
+    open suspend fun getOrCreateRecycleBinDirectory(treeUri: Uri): AppResult<DocumentFile> = withContext(Dispatchers.IO) {
+        when (val rootResult = getOrCreateAppRootDirectory(treeUri)) {
+            is AppResult.Success -> {
+                val rootDoc = rootResult.data
+                val existing = rootDoc.findFile(RECYCLE_BIN_FOLDER_NAME)
+                if (existing != null && existing.isDirectory) {
+                    AppResult.Success(existing)
+                } else {
+                    val created = rootDoc.createDirectory(RECYCLE_BIN_FOLDER_NAME)
+                    if (created != null) {
+                        AppResult.Success(created)
+                    } else {
+                        AppResult.Error("Failed to create '$RECYCLE_BIN_FOLDER_NAME' directory in File Organizer.")
+                    }
+                }
+            }
+            is AppResult.Error -> AppResult.Error(rootResult.message, rootResult.cause)
+            AppResult.Loading -> AppResult.Error("Storage is currently busy.")
+        }
     }
 
     /**

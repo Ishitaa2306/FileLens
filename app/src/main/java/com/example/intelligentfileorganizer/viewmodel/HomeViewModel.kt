@@ -98,7 +98,7 @@ class HomeViewModel(
         }
     }
 
-    fun handleIncomingUri(uri: Uri) {
+    fun handleIncomingUri(uri: Uri, onOrganized: ((com.example.intelligentfileorganizer.domain.model.FileItem) -> Unit)? = null) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, successMessage = null, errorMessage = null) }
             when (val result = automaticOrganizationRepository.organizeIncomingUri(uri)) {
@@ -108,6 +108,13 @@ class HomeViewModel(
                             isLoading = false,
                             successMessage = "Organized in ${result.data.destinationFolderPath}."
                         )
+                    }
+                    val fileId = result.data.destinationFileId
+                    if (fileId != null && onOrganized != null) {
+                        val fileItem = fileRepository.getFileById(fileId)
+                        if (fileItem != null) {
+                            onOrganized(fileItem)
+                        }
                     }
                 }
                 is AppResult.Error -> {

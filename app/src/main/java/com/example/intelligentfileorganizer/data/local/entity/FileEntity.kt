@@ -18,7 +18,9 @@ import androidx.room.PrimaryKey
     indices = [
         Index(value = ["folderId"]),
         Index(value = ["documentUri"], unique = true),
-        Index(value = ["sourceKey"], unique = true)
+        Index(value = ["sourceKey"], unique = true),
+        Index(value = ["isInRecycleBin"]),
+        Index(value = ["expiryTimestamp"])
     ]
 )
 data class FileEntity(
@@ -34,6 +36,19 @@ data class FileEntity(
     val folderId: Long,
     val importedAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val sourceKey: String? = null
-)
+    val sourceKey: String? = null,
 
+    // Retention Timer fields
+    val retentionDuration: String? = null,
+    val expiryTimestamp: Long? = null,
+    val retentionStatus: String = "ACTIVE",
+    val reminderStatus: String = "NONE",
+    val lastReminderTimestamp: Long? = null,
+
+    // Recycle Bin & Source fields
+    val isInRecycleBin: Boolean = false,
+    val recycledAt: Long? = null,
+    val originalFolderId: Long? = null,
+    val originalFolderPath: String? = null,
+    val originalSourceUri: String? = null
+)

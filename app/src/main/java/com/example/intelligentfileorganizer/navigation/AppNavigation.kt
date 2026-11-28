@@ -17,7 +17,10 @@ import com.example.intelligentfileorganizer.ui.screens.FileBrowserScreen
 import com.example.intelligentfileorganizer.ui.screens.FileViewerScreen
 import com.example.intelligentfileorganizer.ui.screens.HomeScreen
 import com.example.intelligentfileorganizer.ui.screens.OrganizationHistoryScreen
+import com.example.intelligentfileorganizer.ui.screens.RecycleBinScreen
 import com.example.intelligentfileorganizer.ui.screens.WelcomeScreen
+import com.example.intelligentfileorganizer.viewmodel.RecycleBinViewModel
+import com.example.intelligentfileorganizer.viewmodel.FileViewerViewModel
 import com.example.intelligentfileorganizer.viewmodel.AppViewModelProvider
 import com.example.intelligentfileorganizer.viewmodel.FileBrowserViewModel
 import com.example.intelligentfileorganizer.viewmodel.HomeViewModel
@@ -28,6 +31,8 @@ import com.example.intelligentfileorganizer.viewmodel.StorageSetupViewModel
 fun AppNavigation(
     navController: NavHostController = rememberNavController(),
     incomingUri: Uri? = null,
+    initialFileName: String? = null,
+    initialMimeType: String? = null,
     onIncomingUriConsumed: () -> Unit = {}
 ) {
     val homeViewModel: HomeViewModel = viewModel(factory = AppViewModelProvider.Factory)
@@ -35,19 +40,28 @@ fun AppNavigation(
     var viewerFileName by rememberSaveable { mutableStateOf("") }
     var viewerMimeType by rememberSaveable { mutableStateOf("") }
 
-    LaunchedEffect(incomingUri) {
-        if (incomingUri != null) {
-            homeViewModel.handleIncomingUri(incomingUri)
-            onIncomingUriConsumed()
-        }
-    }
-
-    fun openViewer(uri: String, name: String, mimeType: String) {
+    val openViewer: (String, String, String) -> Unit = { uri, name, mimeType ->
         viewerUri = uri
         viewerFileName = name
         viewerMimeType = mimeType
         navController.navigate(Screen.FileViewer.route) {
             launchSingleTop = true
+        }
+    }
+
+    LaunchedEffect(incomingUri) {
+        if (incomingUri != null) {
+            val rawName = initialFileName ?: (incomingUri.lastPathSegment?.substringAfterLast('/') ?: "Document")
+            val rawMime = initialMimeType ?: ""
+            // Immediately route to viewer with the incoming URI so the user never sees intermediate folders or waits
+            openViewer(incomingUri.toString(), rawName, rawMime)
+            homeViewModel.handleIncomingUri(incomingUri) { organizedFile ->
+                // Update viewer with managed copy information once copied & organized
+                viewerUri = organizedFile.documentUri
+                viewerFileName = organizedFile.storedName
+                viewerMimeType = organizedFile.mimeType
+            }
+            onIncomingUriConsumed()
         }
     }
 
@@ -88,6 +102,9 @@ fun AppNavigation(
                     organizationHistoryViewModel.loadFolders()
                     navController.navigate(Screen.OrganizationHistory.route)
                 },
+                onNavigateToRecycleBin = {
+                    navController.navigate(Screen.RecycleBin.route)
+                },
                 onOpenFile = { file ->
                     openViewer(file.documentUri, file.storedName, file.mimeType)
                 }
@@ -126,6 +143,18 @@ fun AppNavigation(
             OrganizationHistoryScreen(
                 viewModel = organizationHistoryViewModel,
                 onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Screen.RecycleBin.route) {
+            val recycleBinViewModel: RecycleBinViewModel =
+                viewModel(factory = AppViewModelProvider.Factory)
+            RecycleBinScreen(
+                viewModel = recycleBinViewModel,
+                onNavigateBack = { navController.popBackStack() },
+                onOpenFile = { file ->
+                    openViewer(file.documentUri, file.storedName, file.mimeType)
+                }
             )
         }
     }

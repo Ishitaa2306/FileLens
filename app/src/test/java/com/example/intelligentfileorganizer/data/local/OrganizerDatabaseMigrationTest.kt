@@ -86,7 +86,7 @@ class OrganizerDatabaseMigrationTest {
         }
 
         val migrated = Room.databaseBuilder(context, OrganizerDatabase::class.java, name)
-            .addMigrations(OrganizerDatabase.MIGRATION_1_2)
+            .addMigrations(OrganizerDatabase.MIGRATION_1_2, OrganizerDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         try {
@@ -95,7 +95,7 @@ class OrganizerDatabaseMigrationTest {
             }
             assertEquals("research.pdf", retainedFile?.storedName)
             assertNull(retainedFile?.sourceKey)
-            assertEquals(2, migrated.openHelper.writableDatabase.version)
+            assertEquals(3, migrated.openHelper.writableDatabase.version)
             assertEquals(0, kotlinx.coroutines.runBlocking {
                 migrated.organizationActivityDao().getRecent(10).size
             })

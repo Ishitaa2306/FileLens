@@ -12,11 +12,12 @@ class DatabaseConfigurationRulesTest {
         val source = readProjectFile(
             "src/main/java/com/example/intelligentfileorganizer/data/local/OrganizerDatabase.kt"
         )
-        assertTrue(source.contains("version = 2"))
+        assertTrue(source.contains("version = 3"))
         assertTrue(source.contains("Migration(1, 2)"))
+        assertTrue(source.contains("Migration(2, 3)"))
         assertTrue(source.contains("ALTER TABLE `files` ADD COLUMN `sourceKey` TEXT"))
         assertTrue(source.contains("CREATE TABLE IF NOT EXISTS `organization_activity`"))
-        assertTrue(source.contains("addMigrations(MIGRATION_1_2)"))
+        assertTrue(source.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3)"))
         assertTrue(source.contains("\"organizer.db\""))
         assertTrue(source.contains("exportSchema = false"))
         assertFalse(source.contains("fallbackToDestructiveMigration"))
