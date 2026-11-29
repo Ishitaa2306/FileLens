@@ -41,6 +41,37 @@ class SupplementalTextExtractor(private val openInputStream: (Uri) -> InputStrea
         return resultFor(text)
     }
 
+    private fun extractDoc(input: InputStream): DocumentAnalysisResult {
+        val bytes = input.readBytes()
+        val text = buildString {
+            var i = 0
+            val len = bytes.size
+            while (i < len && length <= MAX_CHARACTERS) {
+                val b = bytes[i].toInt() and 0xFF
+                if (b in 0x20..0x7E || b == 0x0A || b == 0x0D || b == 0x09) {
+                    if (b == 0x0D || b == 0x0A) {
+                        if (isNotEmpty() && last() != '\n') append('\n')
+                    } else if (b == 0x09) {
+                        append("    ")
+                    } else {
+                        append(b.toChar())
+                    }
+                    i++
+                } else if (i + 1 < len && bytes[i + 1].toInt() == 0 && b in 0x20..0x7E) {
+                    append(b.toChar())
+                    i += 2
+                } else {
+                    i++
+                }
+            }
+        }.split('\n')
+            .map { it.trim() }
+            .filter { line -> line.count { it.isLetterOrDigit() } >= 2 }
+            .joinToString("\n")
+
+        return resultFor(text)
+    }
+
     private fun extractDocx(input: InputStream): DocumentAnalysisResult? {
         val text = ZipInputStream(input).use zipUse@ { zip ->
                 var inspectedBytes = 0L

@@ -92,7 +92,9 @@ fun HomeScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.handleIncomingUri(uri)
+            viewModel.handleIncomingUri(uri) { organizedFile ->
+                onOpenFile(organizedFile)
+            }
         }
     }
 
@@ -249,43 +251,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Automatic Organization Monitoring Card
-                item {
-                    AutomaticOrganizationCard(
-                        hasDestination = uiState.isStorageConfigured,
-                        hasAccess = uiState.isAllFilesAccessGranted,
-                        isEnabled = uiState.isDownloadMonitoringEnabled,
-                        isLoading = uiState.isLoading,
-                        onEnable = {
-                            if (!uiState.isAllFilesAccessGranted) {
-                                viewModel.setDownloadMonitoringOptedIn(true)
-                                if (android.os.Build.VERSION.SDK_INT < 30) {
-                                    storagePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
-                                } else {
-                                    try {
-                                        context.startActivity(DownloadAccessManager.settingsIntent(context))
-                                    } catch (_: ActivityNotFoundException) {
-                                        viewModel.setDownloadMonitoringEnabled(true)
-                                    }
-                                }
-                            } else if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                                androidx.core.content.ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                            ) {
-                                viewModel.setDownloadMonitoringOptedIn(true)
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                viewModel.setDownloadMonitoringEnabled(true)
-                            }
-                        },
-                        onPause = { viewModel.setDownloadMonitoringEnabled(false) },
-                        onScanNow = { viewModel.scanDownloadsNow() },
-                        onReanalyze = { viewModel.reanalyzeSavedFiles() },
-                        onSetup = onNavigateToSetup
-                    )
-                }
+
 
                 // Pending Review Card Shortcut (if pending items exist)
                 if (pendingReviews.isNotEmpty()) {

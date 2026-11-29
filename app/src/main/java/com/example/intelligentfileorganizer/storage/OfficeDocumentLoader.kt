@@ -84,10 +84,21 @@ object OfficeDocumentLoader {
             convertedFile.delete()
             val licensed = when (kind) {
                 FilePreviewKind.WORD -> {
-                    val applied = AsposeOfficeLicenseManager.applyWords(context)
-                    val document = com.aspose.words.Document(sourceFile.absolutePath)
-                    document.save(convertedFile.absolutePath, com.aspose.words.SaveFormat.PDF)
-                    applied
+                    try {
+                        WordDocumentPdfConverter.convertToPdf(sourceFile, convertedFile, fileName)
+                        true
+                    } catch (nativeError: Throwable) {
+                        Log.w("OfficeDocumentLoader", "Native Word conversion encountered an issue, trying Aspose: ${nativeError.message}")
+                        try {
+                            val applied = AsposeOfficeLicenseManager.applyWords(context)
+                            val document = com.aspose.words.Document(sourceFile.absolutePath)
+                            document.save(convertedFile.absolutePath, com.aspose.words.SaveFormat.PDF)
+                            applied
+                        } catch (asposeError: Throwable) {
+                            Log.e("OfficeDocumentLoader", "Both native and Aspose Word conversion failed.", asposeError)
+                            throw nativeError
+                        }
+                    }
                 }
                 FilePreviewKind.PRESENTATION -> {
                     val applied = AsposeOfficeLicenseManager.applySlides(context)

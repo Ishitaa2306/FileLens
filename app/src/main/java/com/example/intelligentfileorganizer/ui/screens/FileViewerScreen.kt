@@ -833,11 +833,8 @@ private fun OfficePdfViewer(
             awaitCancellation()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             Log.e("FileViewer", "Failed to render Office document $fileName.", error)
-            sessionState = OfficePdfSessionState.Error(viewerErrorMessage(error, kind))
-        } catch (error: OutOfMemoryError) {
-            Log.e("FileViewer", "Insufficient memory to render Office document $fileName.", error)
             sessionState = OfficePdfSessionState.Error(viewerErrorMessage(error, kind))
         } finally {
             withContext(NonCancellable + Dispatchers.IO) {
