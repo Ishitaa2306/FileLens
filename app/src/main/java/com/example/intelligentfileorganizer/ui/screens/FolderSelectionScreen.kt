@@ -1,9 +1,6 @@
 package com.example.intelligentfileorganizer.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,23 +8,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -39,21 +30,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.intelligentfileorganizer.R
-import com.example.intelligentfileorganizer.domain.model.FileItem
 import com.example.intelligentfileorganizer.domain.analyzer.DocumentAnalysisResult
+import com.example.intelligentfileorganizer.domain.model.FileItem
 import com.example.intelligentfileorganizer.storage.IncomingMetadata
 import com.example.intelligentfileorganizer.ui.components.AppTopBar
 import com.example.intelligentfileorganizer.ui.components.CreateFolderDialog
+import com.example.intelligentfileorganizer.ui.components.EmptyStatePanel
 import com.example.intelligentfileorganizer.ui.components.FolderItemView
 import com.example.intelligentfileorganizer.ui.components.LoadingIndicator
+import com.example.intelligentfileorganizer.ui.components.PrimaryActionButton
+import com.example.intelligentfileorganizer.ui.components.SecondaryActionButton
+import com.example.intelligentfileorganizer.ui.components.SectionHeader
+import com.example.intelligentfileorganizer.ui.theme.Spacing
 import com.example.intelligentfileorganizer.viewmodel.FolderViewModel
 
 @Composable
@@ -90,7 +83,7 @@ fun FolderSelectionScreen(
     if (showCreateDialog) {
         val isSubfolder = uiState.currentFolder != null
         CreateFolderDialog(
-            title = if (isSubfolder) "New Subfolder in ${uiState.currentFolder?.name}" else "New Major Folder",
+            title = if (isSubfolder) "New Subfolder in ${uiState.currentFolder?.name}" else "New Folder",
             placeholder = if (isSubfolder) "e.g. Cloud Computing, Invoices" else "e.g. Education, Personal, Work",
             onDismiss = { showCreateDialog = false },
             onConfirm = { name ->
@@ -104,6 +97,7 @@ fun FolderSelectionScreen(
         topBar = {
             AppTopBar(
                 title = stringResource(R.string.select_destination),
+                subtitle = desiredFileName,
                 canNavigateBack = true,
                 onNavigateBack = {
                     if (!viewModel.navigateUp()) {
@@ -114,30 +108,29 @@ fun FolderSelectionScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            // Save & Action Footer
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 8.dp,
+                tonalElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.navigationBarsPadding()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(Spacing.lg),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.md)
                     ) {
-                        OutlinedButton(
+                        SecondaryActionButton(
+                            text = if (uiState.currentFolder == null) "New Folder" else "New Subfolder",
+                            icon = Icons.Outlined.CreateNewFolder,
                             onClick = { showCreateDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(Icons.Default.CreateNewFolder, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (uiState.currentFolder == null) "New Folder" else "New Subfolder")
-                        }
+                            modifier = Modifier.weight(1f)
+                        )
 
-                        Button(
+                        PrimaryActionButton(
+                            text = "Save Here",
+                            icon = Icons.Outlined.Save,
                             onClick = {
                                 viewModel.saveFileToCurrentFolder(
                                     incomingMetadata,
@@ -146,18 +139,8 @@ fun FolderSelectionScreen(
                                 )
                             },
                             enabled = uiState.currentFolder != null && !uiState.isSavingFile,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary
-                            )
-                        ) {
-                            Icon(Icons.Default.Save, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save Here", fontWeight = FontWeight.SemiBold)
-                        }
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -166,7 +149,7 @@ fun FolderSelectionScreen(
     ) { paddingValues ->
         if (uiState.isSavingFile) {
             LoadingIndicator(
-                message = "Saving and analyzing '$desiredFileName'...",
+                message = "Saving and analyzing '$desiredFileName'…",
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
@@ -176,84 +159,50 @@ fun FolderSelectionScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(Spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(Spacing.md)
             ) {
-                // Location Breadcrumb Banner
                 item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                MaterialTheme.colorScheme.primaryContainer,
-                                RoundedCornerShape(12.dp)
-                            )
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Path: ${uiState.breadcrumbPath}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontWeight = FontWeight.Medium
+                            text = uiState.breadcrumbPath.replace(" / ", " › "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                         )
                     }
                 }
 
-                if (uiState.currentFolder == null) {
-                    item {
-                        Text(
-                            text = "Major Folders",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                } else {
-                    item {
-                        Text(
-                            text = "Subfolders inside ${uiState.currentFolder?.name}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                item {
+                    Spacer(modifier = Modifier.height(Spacing.xxs))
+                    SectionHeader(
+                        title = if (uiState.currentFolder == null) {
+                            "Folders"
+                        } else {
+                            "Subfolders in ${uiState.currentFolder?.name}"
+                        },
+                        count = uiState.foldersList.size
+                    )
                 }
 
                 if (uiState.foldersList.isEmpty()) {
                     item {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .padding(28.dp)
-                                    .fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Folder,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                                    modifier = Modifier.size(48.dp)
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text(
-                                    text = if (uiState.currentFolder == null) {
-                                        "No major folders created yet.\nTap 'New Folder' below to create one."
-                                    } else {
-                                        "No subfolders here yet.\nYou can save directly in '${uiState.currentFolder?.name}' or create a subfolder."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                                    textAlign = TextAlign.Center
-                                )
+                        EmptyStatePanel(
+                            icon = Icons.Outlined.Folder,
+                            title = if (uiState.currentFolder == null) "No folders yet" else "No subfolders",
+                            description = if (uiState.currentFolder == null) {
+                                "Create a folder below to organize your document."
+                            } else {
+                                "Save directly inside '${uiState.currentFolder?.name}' or create a subfolder."
                             }
-                        }
+                        )
                     }
                 } else {
-                    items(uiState.foldersList) { folder ->
+                    items(uiState.foldersList, key = { it.id }) { folder ->
                         FolderItemView(
                             folder = folder,
                             onClick = { viewModel.openFolder(folder) }
@@ -264,4 +213,3 @@ fun FolderSelectionScreen(
         }
     }
 }
-

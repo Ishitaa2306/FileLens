@@ -63,5 +63,43 @@ class FileNameUtilsTest {
         assertEquals("1.5 KB", FileNameUtils.formatFileSize(1536))
         assertEquals("10 MB", FileNameUtils.formatFileSize(10 * 1024 * 1024))
     }
+
+    @Test
+    fun testDisplayFileName_prefersReadableOverUuid() {
+        val uuidName = "550e8400-e29b-41d4-a716-446655440000.pdf"
+        assertEquals(
+            "Quarterly_Report.pdf",
+            FileNameUtils.displayFileName(
+                storedName = uuidName,
+                originalName = "Quarterly_Report.pdf",
+                mimeType = MimeTypeUtils.MIME_PDF,
+                extension = "pdf"
+            )
+        )
+        assertEquals(
+            "PDF Document (550e8400).pdf",
+            FileNameUtils.displayFileName(
+                storedName = uuidName,
+                originalName = uuidName,
+                mimeType = MimeTypeUtils.MIME_PDF,
+                extension = "pdf"
+            )
+        )
+        assertEquals(
+            "Renamed_Invoice.pdf",
+            FileNameUtils.displayFileName(
+                storedName = "Renamed_Invoice.pdf",
+                originalName = uuidName,
+                mimeType = MimeTypeUtils.MIME_PDF,
+                extension = "pdf"
+            )
+        )
+    }
+
+    @Test
+    fun testFormatReadableTreeUri() {
+        val uri = "content://com.android.externalstorage.documents/tree/primary%3ADocuments"
+        assertEquals("Documents", FileNameUtils.formatReadableTreeUri(uri))
+    }
 }
 

@@ -19,7 +19,9 @@ object AppViewModelProvider {
                 fileRepository = app.container.fileRepository,
                 automaticOrganizationRepository = app.container.automaticOrganizationRepository,
                 folderRepository = app.container.folderRepository,
-                downloadMonitoringController = app.container.downloadMonitoringController
+                downloadMonitoringController = app.container.downloadMonitoringController,
+                retentionScheduler = app.container.retentionScheduler,
+                duplicateDownloadStore = app.container.duplicateDownloadStore
             )
         }
         initializer {
@@ -42,7 +44,8 @@ object AppViewModelProvider {
             FileBrowserViewModel(
                 folderRepository = app.container.folderRepository,
                 fileRepository = app.container.fileRepository,
-                storageRepository = app.container.storageRepository
+                storageRepository = app.container.storageRepository,
+                retentionScheduler = app.container.retentionScheduler
             )
         }
         initializer {
@@ -55,7 +58,8 @@ object AppViewModelProvider {
         initializer {
             val app = fileOrganizerApp()
             RecycleBinViewModel(
-                fileRepository = app.container.fileRepository
+                fileRepository = app.container.fileRepository,
+                retentionScheduler = app.container.retentionScheduler
             )
         }
         initializer {

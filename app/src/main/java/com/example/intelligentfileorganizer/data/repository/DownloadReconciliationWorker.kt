@@ -6,11 +6,12 @@ import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkerParameters
 import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import com.example.intelligentfileorganizer.FileOrganizerApp
 import com.example.intelligentfileorganizer.storage.DownloadAccessManager
 import kotlinx.coroutines.CancellationException
+import java.io.File
 
 class DownloadReconciliationWorker(
     context: Context,
@@ -19,6 +20,7 @@ class DownloadReconciliationWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? FileOrganizerApp
             ?: return Result.failure()
+        val controller = app.container.downloadMonitoringController
         val reanalysisOnly = inputData.getBoolean(
             DownloadMonitoringController.KEY_REANALYZE_ALL,
             false
@@ -27,16 +29,27 @@ class DownloadReconciliationWorker(
             DownloadMonitoringController.KEY_MANUAL_SCAN,
             false
         )
+        val observedPaths = inputData.getStringArray(DownloadMonitoringController.KEY_OBSERVED_PATHS)
+
         if (!reanalysisOnly && !manualScan &&
-            (!app.container.downloadMonitoringController.isEnabled() ||
-                !DownloadAccessManager.hasDownloadAccess(applicationContext))
+            (!controller.isEnabled() || !DownloadAccessManager.hasDownloadAccess(applicationContext))
         ) return Result.success()
+
         if (!reanalysisOnly && !DownloadAccessManager.hasDownloadAccess(applicationContext)) {
             return Result.success()
         }
+
         return try {
-            setForeground(app.container.notifier.foregroundInfo())
             app.container.automaticOrganizationRepository.pruneOldHistory()
+
+            if (!observedPaths.isNullOrEmpty()) {
+                val paths = controller.consumeObservedPaths(observedPaths)
+                app.container.automaticOrganizationRepository.organizeObservedFiles(
+                    paths.map { File(it) }
+                )
+                return Result.success()
+            }
+
             val batch = app.container.automaticOrganizationRepository.analyzeExistingFiles(
                 afterFileId = inputData.getLong(KEY_LAST_FILE_ID, 0L),
                 forceReanalysis = reanalysisOnly

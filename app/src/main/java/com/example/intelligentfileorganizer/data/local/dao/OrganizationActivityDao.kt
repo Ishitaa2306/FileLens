@@ -69,4 +69,7 @@ interface OrganizationActivityDao {
             "detail = 'The organized copy was removed.' WHERE destinationFileId IN (:fileIds)"
     )
     suspend fun markFilesMissing(fileIds: List<Long>)
+
+    @Query("UPDATE organization_activity SET destinationFolderPath = :newPath WHERE destinationFolderId = :folderId")
+    suspend fun updateDestinationPathForFolder(folderId: Long, newPath: String)
 }

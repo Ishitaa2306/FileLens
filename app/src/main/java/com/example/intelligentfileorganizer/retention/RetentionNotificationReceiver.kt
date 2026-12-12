@@ -75,7 +75,10 @@ class NotificationActionWorker(
             RetentionNotificationManager.ACTION_DELETE -> {
                 Log.i(TAG, "Processing DELETE (Recycle Bin) for file $fileId")
                 retentionScheduler.cancelTimer(fileId)
-                fileRepository.moveToRecycleBin(fileId)
+                val result = fileRepository.moveToRecycleBin(fileId)
+                if (result is com.example.intelligentfileorganizer.util.AppResult.Success) {
+                    retentionScheduler.scheduleRecycleBinPurge(fileId)
+                }
             }
             RetentionNotificationManager.ACTION_REMIND_LATER -> {
                 Log.i(TAG, "Processing REMIND_LATER for file $fileId")

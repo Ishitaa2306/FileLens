@@ -8,6 +8,8 @@ import com.example.intelligentfileorganizer.data.repository.StorageRepository
 import com.example.intelligentfileorganizer.domain.model.FileItem
 import com.example.intelligentfileorganizer.domain.model.FolderDeletionOutcome
 import com.example.intelligentfileorganizer.domain.model.FolderItem
+import com.example.intelligentfileorganizer.domain.model.RetentionDuration
+import com.example.intelligentfileorganizer.retention.RetentionScheduler
 import com.example.intelligentfileorganizer.storage.SafFolderSummary
 import com.example.intelligentfileorganizer.util.AppResult
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,12 +26,16 @@ data class FileBrowserUiState(
     val filteredFiles: List<FileItem> = emptyList(),
     val searchQuery: String = "",
     val selectedFileForDetails: FileItem? = null,
+    val movingFile: FileItem? = null,
+    val allFolders: List<FolderItem> = emptyList(),
     val pendingFolderDeletion: PendingFolderDeletion? = null,
     val isPreparingFolderDeletion: Boolean = false,
     val isDeletingFolder: Boolean = false,
+    val isCreatingFolder: Boolean = false,
     val breadcrumbPath: String = "Documents / Intelligent File Organizer",
     val isLoading: Boolean = false,
     val isPermissionLost: Boolean = false,
+    val statusMessage: String? = null,
     val errorMessage: String? = null
 )
 
@@ -41,7 +47,8 @@ data class PendingFolderDeletion(
 class FileBrowserViewModel(
     private val folderRepository: FolderRepository,
     private val fileRepository: FileRepository,
-    private val storageRepository: StorageRepository
+    private val storageRepository: StorageRepository,
+    private val retentionScheduler: RetentionScheduler? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(FileBrowserUiState())
@@ -64,8 +71,25 @@ class FileBrowserViewModel(
                     )
                 }
             } else {
-                _uiState.update { it.copy(isPermissionLost = false) }
-                loadRoot()
+                val wasLost = _uiState.value.isPermissionLost
+                val currentFolderId = _uiState.value.currentFolder?.id
+                folderRepository.syncWithStorage(openedFolderId = currentFolderId)
+                if (currentFolderId != null) {
+                    val refreshedFolder = folderRepository.getFolderById(currentFolderId)
+                    val refreshedPath = folderRepository.getReadablePath(currentFolderId)
+                    _uiState.update {
+                        it.copy(
+                            isPermissionLost = false,
+                            currentFolder = refreshedFolder ?: it.currentFolder,
+                            breadcrumbPath = refreshedPath
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(isPermissionLost = false) }
+                }
+                if (wasLost || (_uiState.value.currentFolder == null && _uiState.value.subfolders.isEmpty())) {
+                    loadRoot()
+                }
             }
         }
     }
@@ -177,11 +201,148 @@ class FileBrowserViewModel(
 
     fun deleteFile(fileId: Long) {
         viewModelScope.launch {
-            fileRepository.deleteFile(fileId)
-            if (_uiState.value.selectedFileForDetails?.id == fileId) {
-                _uiState.update { it.copy(selectedFileForDetails = null) }
+            when (val result = fileRepository.moveToRecycleBin(fileId)) {
+                is AppResult.Success -> {
+                    retentionScheduler?.cancelTimer(fileId)
+                    retentionScheduler?.scheduleRecycleBinPurge(fileId)
+                    if (_uiState.value.selectedFileForDetails?.id == fileId) {
+                        _uiState.update { it.copy(selectedFileForDetails = null) }
+                    }
+                    _uiState.update {
+                        it.copy(statusMessage = "Moved to Recycle Bin. Will be permanently deleted in 30 days.")
+                    }
+                }
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(errorMessage = result.message) }
+                }
+                AppResult.Loading -> Unit
             }
         }
+    }
+
+    fun createFolder(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCreatingFolder = true, errorMessage = null) }
+            val parentId = _uiState.value.currentFolder?.id
+            when (val result = folderRepository.createFolder(trimmed, parentId)) {
+                is AppResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isCreatingFolder = false,
+                            statusMessage = "Folder '${result.data.name}' created."
+                        )
+                    }
+                }
+                is AppResult.Error -> {
+                    _uiState.update {
+                        it.copy(isCreatingFolder = false, errorMessage = result.message)
+                    }
+                }
+                AppResult.Loading -> {
+                    _uiState.update { it.copy(isCreatingFolder = false) }
+                }
+            }
+        }
+    }
+
+    fun renameFolder(folderId: Long, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            when (val result = folderRepository.renameFolder(folderId, trimmed)) {
+                is AppResult.Success -> {
+                    val updated = result.data
+                    val currentId = _uiState.value.currentFolder?.id
+                    if (currentId != null) {
+                        val refreshedPath = folderRepository.getReadablePath(currentId)
+                        val refreshedCurrent = if (currentId == folderId) updated else _uiState.value.currentFolder
+                        _uiState.update {
+                            it.copy(
+                                currentFolder = refreshedCurrent,
+                                breadcrumbPath = refreshedPath,
+                                statusMessage = "Folder renamed to '${updated.name}'."
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(statusMessage = "Folder renamed to '${updated.name}'.")
+                        }
+                    }
+                }
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(errorMessage = result.message) }
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun setFileRetentionTimer(fileId: Long, duration: RetentionDuration) {
+        viewModelScope.launch {
+            when (val result = fileRepository.setRetentionTimer(fileId, duration)) {
+                is AppResult.Success -> {
+                    val updated = result.data
+                    if (duration == RetentionDuration.FOREVER) {
+                        retentionScheduler?.cancelTimer(fileId)
+                    } else {
+                        val expiry = updated.expiryTimestamp
+                        if (expiry != null) {
+                            val delay = (expiry - System.currentTimeMillis()).coerceAtLeast(0L)
+                            retentionScheduler?.scheduleTimer(fileId, delay)
+                        }
+                    }
+                    if (_uiState.value.selectedFileForDetails?.id == fileId) {
+                        _uiState.update { it.copy(selectedFileForDetails = updated) }
+                    }
+                    _uiState.update { it.copy(statusMessage = "Timer set to ${duration.label}.") }
+                }
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(errorMessage = result.message) }
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun prepareMoveFile(file: FileItem) {
+        viewModelScope.launch {
+            val folders = folderRepository.getAllFoldersWithPaths()
+            _uiState.update {
+                it.copy(
+                    movingFile = file,
+                    allFolders = folders,
+                    selectedFileForDetails = null
+                )
+            }
+        }
+    }
+
+    fun cancelMoveFile() {
+        _uiState.update { it.copy(movingFile = null) }
+    }
+
+    fun confirmMoveFile(targetFolderId: Long) {
+        val file = _uiState.value.movingFile ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(movingFile = null, errorMessage = null) }
+            when (val result = fileRepository.moveFileToFolder(file.id, targetFolderId)) {
+                is AppResult.Success -> {
+                    _uiState.update {
+                        it.copy(statusMessage = "Moved '${result.data.storedName}' to ${result.data.folderPath}.")
+                    }
+                }
+                is AppResult.Error -> {
+                    _uiState.update { it.copy(errorMessage = result.message) }
+                }
+                AppResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun dismissStatusMessage() {
+        _uiState.update { it.copy(statusMessage = null) }
     }
 
     fun prepareFolderDeletion(folder: FolderItem) {
@@ -221,13 +382,14 @@ class FileBrowserViewModel(
         val pending = _uiState.value.pendingFolderDeletion ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isDeletingFolder = true, errorMessage = null) }
-            when (val result = fileRepository.deleteFolder(pending.folder.id, pending.summary)) {
+            when (val result = fileRepository.moveFolderToRecycleBin(pending.folder.id, pending.summary)) {
                 is AppResult.Success -> {
+                    retentionScheduler?.scheduleRecycleBinFolderPurge(result.data.id)
                     _uiState.update {
                         it.copy(
                             pendingFolderDeletion = null,
                             isDeletingFolder = false,
-                            errorMessage = folderDeletionMessage(result.data)
+                            statusMessage = "Folder '${result.data.name}' moved to Recycle Bin. Will be permanently deleted in 30 days."
                         )
                     }
                 }

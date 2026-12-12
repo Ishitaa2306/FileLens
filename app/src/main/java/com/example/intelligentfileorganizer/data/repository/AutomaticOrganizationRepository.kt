@@ -11,11 +11,13 @@ import com.example.intelligentfileorganizer.domain.analysis.AnalysisRepository
 import com.example.intelligentfileorganizer.domain.analyzer.DocumentAnalysisStatus
 import com.example.intelligentfileorganizer.domain.analyzer.DocumentAnalyzer
 import com.example.intelligentfileorganizer.domain.analyzer.SupplementalTextExtractor
+import com.example.intelligentfileorganizer.domain.model.FileItem
 import com.example.intelligentfileorganizer.domain.model.OrganizationActivity
 import com.example.intelligentfileorganizer.domain.model.OrganizationActivityStatus
+import com.example.intelligentfileorganizer.storage.DownloadAccessManager
+import com.example.intelligentfileorganizer.storage.DownloadNotificationManager
 import com.example.intelligentfileorganizer.storage.IncomingFileHandler
 import com.example.intelligentfileorganizer.storage.IncomingMetadata
-import com.example.intelligentfileorganizer.storage.DownloadAccessManager
 import com.example.intelligentfileorganizer.storage.OrganizationNotifier
 import com.example.intelligentfileorganizer.util.AppResult
 import com.example.intelligentfileorganizer.util.FileNameUtils
@@ -31,6 +33,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.Files
+import java.security.MessageDigest
 
 data class ExistingAnalysisBatch(
     val hasMoreFiles: Boolean,
@@ -61,7 +64,10 @@ class AutomaticOrganizationRepository(
     private val analysisRepository: AnalysisRepository,
     private val activityDao: OrganizationActivityDao,
     private val notifier: OrganizationNotifier,
-    val installationBaselineManager: InstallationBaselineManager = InstallationBaselineManager(context)
+    val installationBaselineManager: InstallationBaselineManager = InstallationBaselineManager(context),
+    private val duplicateDownloadStore: DuplicateDownloadStore? = null,
+    private val monitoringBoundaryProvider: MonitoringBoundaryProvider? = null,
+    private val monitoredRootsProvider: (() -> List<File>)? = null
 ) {
     private val operationMutex = Mutex()
 
@@ -95,6 +101,12 @@ class AutomaticOrganizationRepository(
         }
 
     suspend fun organizeIncomingUri(uri: Uri): AppResult<OrganizationActivity> =
+        organizeIncomingUri(uri, allowDuplicate = false)
+
+    suspend fun organizeIncomingUri(
+        uri: Uri,
+        allowDuplicate: Boolean
+    ): AppResult<OrganizationActivity> =
         withContext(Dispatchers.IO) {
             if (!storageRepository.verifyPermission()) {
                 return@withContext AppResult.Error(
@@ -125,7 +137,95 @@ class AutomaticOrganizationRepository(
                     error
                 )
             }
-            organize(metadata, uri.toString())
+            val baseKey = uri.toString()
+            val effectiveKey = if (allowDuplicate &&
+                (activityDao.getBySourceKey(baseKey) != null || fileRepository.getFileBySourceKey(baseKey) != null)
+            ) {
+                "$baseKey|dup-${System.currentTimeMillis()}"
+            } else {
+                baseKey
+            }
+            organize(metadata, effectiveKey)
+        }
+
+    suspend fun findDuplicateForIncomingUri(uri: Uri): Pair<IncomingMetadata, FileItem>? =
+        withContext(Dispatchers.IO) {
+            val metadata = (incomingFileHandler.validateAndProcess(uri) as? AppResult.Success)?.data
+                ?: return@withContext null
+            val duplicate = findDuplicateExistingFile(
+                incomingUri = metadata.uri,
+                sizeBytes = metadata.sizeBytes,
+                fileName = metadata.displayName,
+                mimeType = metadata.mimeType,
+                excludeSourceKey = null
+            ) ?: return@withContext null
+            metadata to duplicate
+        }
+
+    suspend fun resolvePendingDuplicate(
+        duplicateId: String,
+        action: DuplicateResolutionAction
+    ): AppResult<FileItem?> = withContext(Dispatchers.IO) {
+        val pending = duplicateDownloadStore?.removePending(duplicateId)
+            ?: return@withContext AppResult.Success(null)
+        notifier.dismissNotification(DownloadNotificationManager.duplicateNotificationId(duplicateId))
+        val sourceFile = File(pending.sourceFilePath)
+
+        when (action) {
+            DuplicateResolutionAction.STILL_DOWNLOAD -> {
+                if (!sourceFile.exists()) {
+                    return@withContext AppResult.Error("The downloaded file is no longer available in Downloads.")
+                }
+                val metadata = metadataFor(sourceFile) ?: IncomingMetadata(
+                    uri = Uri.fromFile(sourceFile),
+                    displayName = pending.fileName,
+                    mimeType = pending.mimeType.ifBlank { MimeTypeUtils.resolveMimeType(null, sourceFile.name) },
+                    extension = FileNameUtils.extractExtension(sourceFile.name),
+                    sizeBytes = sourceFile.length()
+                )
+                val effectiveKey = "${pending.sourceKey}|dup-${System.currentTimeMillis()}"
+                when (val result = organize(metadata, effectiveKey, moveSourceFile = sourceFile)) {
+                    is AppResult.Success -> {
+                        val saved = result.data.destinationFileId?.let { fileRepository.getFileById(it) }
+                        AppResult.Success(saved)
+                    }
+                    is AppResult.Error -> AppResult.Error(result.message, result.cause)
+                    AppResult.Loading -> AppResult.Loading
+                }
+            }
+            DuplicateResolutionAction.OPEN_EXISTING -> {
+                runCatching { if (sourceFile.exists()) sourceFile.delete() }
+                AppResult.Success(fileRepository.getFileById(pending.existingFileId))
+            }
+            DuplicateResolutionAction.CANCEL -> {
+                duplicateDownloadStore.markCancelled(pending.sourceKey)
+                runCatching { if (sourceFile.exists()) sourceFile.delete() }
+                AppResult.Success(null)
+            }
+        }
+    }
+
+    suspend fun organizeObservedFiles(files: List<File>): Int =
+        withContext(Dispatchers.IO) {
+            if (!storageRepository.verifyPermission()) return@withContext 0
+            if (monitoringBoundaryProvider != null && !monitoringBoundaryProvider.isMonitoringEnabled()) {
+                return@withContext 0
+            }
+            var organizedCount = 0
+            for (file in files) {
+                currentCoroutineContext().ensureActive()
+                if (monitoringBoundaryProvider != null && !monitoringBoundaryProvider.isMonitoringEnabled()) {
+                    break
+                }
+                if (!file.exists() || !file.isFile) continue
+                if (monitoringBoundaryProvider != null && !monitoringBoundaryProvider.isEligibleForAutomaticOrganization(file)) {
+                    continue
+                }
+                if (processDownloadedFile(file)) {
+                    organizedCount++
+                }
+            }
+            organizedCount
         }
 
     suspend fun scanDownloads(afterPath: String? = null): AppResult<DownloadScanBatch> =
@@ -135,12 +235,13 @@ class AutomaticOrganizationRepository(
                 "Choose or restore a Documents destination before scanning Downloads."
             )
         }
-        if (!DownloadAccessManager.hasDownloadAccess(context)) {
+        if (monitoredRootsProvider == null && !DownloadAccessManager.hasDownloadAccess(context)) {
             return@withContext AppResult.Error(
                 "Automatic Downloads access is unavailable. You can still import files manually."
             )
         }
-        val roots = DownloadAccessManager.getExistingMonitoredRoots()
+        val roots = monitoredRootsProvider?.invoke()?.filter { it.exists() && it.isDirectory && it.canRead() }
+            ?: DownloadAccessManager.getExistingMonitoredRoots()
         if (roots.isEmpty()) {
             return@withContext AppResult.Error("None of the monitored document folders can be accessed.")
         }
@@ -153,32 +254,15 @@ class AutomaticOrganizationRepository(
             Log.d(TAG, "Scanning incoming batch: ${batch.size} candidates out of ${candidates.size} eligible files across ${roots.size} roots.")
             for (file in batch) {
                 currentCoroutineContext().ensureActive()
-                val isAfter = installationBaselineManager.isDownloadedAfterBaseline(file)
-                Log.d(TAG, "Checking file: ${file.name}, isAfterBaseline=$isAfter")
-                if (!isAfter) continue
-                val metadata = metadataFor(file)
-                if (metadata == null) {
-                    Log.w(TAG, "Could not resolve metadata for file: ${file.name}")
+                if (monitoringBoundaryProvider != null && !monitoringBoundaryProvider.isMonitoringEnabled()) {
+                    break
+                }
+                if (monitoringBoundaryProvider != null && !monitoringBoundaryProvider.isEligibleForAutomaticOrganization(file)) {
                     continue
                 }
-                val sourceKey = sourceKeyFor(file)
-                val previous = activityDao.getBySourceKey(sourceKey)
-                val alreadyOrganized = previous?.status == OrganizationActivityStatus.ORGANIZED.name &&
-                    previous.destinationFileId?.let { fileRepository.getFileById(it) } != null
-                if (metadata.sizeBytes > MAX_AUTOMATIC_FILE_BYTES) {
-                    Log.i(TAG, "File ${file.name} exceeds max automatic bytes limit ($MAX_AUTOMATIC_FILE_BYTES). Recording failure.")
-                    recordFailure(
-                        sourceKey = sourceKey,
-                        sourceUri = metadata.uri.toString(),
-                        fileName = metadata.displayName,
-                        mimeType = metadata.mimeType,
-                        message = "This file is larger than the 100 MB automatic-processing limit. The original was left untouched."
-                    )
-                    continue
+                if (processDownloadedFile(file)) {
+                    processedCount++
                 }
-                Log.i(TAG, "Starting automatic organization for: ${file.name}")
-                val result = organize(metadata, sourceKey)
-                if (result is AppResult.Success && !alreadyOrganized) processedCount++
             }
             AppResult.Success(
                 DownloadScanBatch(
@@ -198,6 +282,79 @@ class AutomaticOrganizationRepository(
                 error
             )
         }
+    }
+
+    private suspend fun processDownloadedFile(file: File): Boolean {
+        val isAfter = installationBaselineManager.isDownloadedAfterBaseline(file)
+        Log.d(TAG, "Checking file: ${file.name}, isAfterBaseline=$isAfter")
+        if (!isAfter) return false
+        val metadata = metadataFor(file)
+        if (metadata == null) {
+            Log.w(TAG, "Could not resolve metadata for file: ${file.name}")
+            return false
+        }
+        val sourceKey = sourceKeyFor(file)
+        if (duplicateDownloadStore?.isCancelled(sourceKey) == true) {
+            return false
+        }
+        if (metadata.sizeBytes > MAX_AUTOMATIC_FILE_BYTES) {
+            Log.i(TAG, "File ${file.name} exceeds max automatic bytes limit ($MAX_AUTOMATIC_FILE_BYTES). Recording failure.")
+            recordFailure(
+                sourceKey = sourceKey,
+                sourceUri = metadata.uri.toString(),
+                fileName = metadata.displayName,
+                mimeType = metadata.mimeType,
+                message = "This file is larger than the 100 MB automatic-processing limit. The original was left untouched."
+            )
+            return false
+        }
+
+        // Check for duplicate against active organized files BEFORE checking prior sourceKey,
+        // so re-downloading the exact same file after it was moved out still triggers the 3-option prompt.
+        val existingDuplicate = findDuplicateExistingFile(
+            incomingUri = metadata.uri,
+            sizeBytes = metadata.sizeBytes,
+            fileName = metadata.displayName,
+            mimeType = metadata.mimeType,
+            excludeSourceKey = null
+        )
+        if (existingDuplicate != null) {
+            val existingFolderPath = folderRepository.getReadablePath(existingDuplicate.folderId)
+            val duplicateId = "${sourceKey.hashCode()}_${System.currentTimeMillis()}"
+            val pending = PendingDuplicateDownload(
+                id = duplicateId,
+                sourceKey = sourceKey,
+                sourceFilePath = file.canonicalPath,
+                fileName = metadata.displayName,
+                mimeType = metadata.mimeType,
+                sizeBytes = metadata.sizeBytes,
+                existingFileId = existingDuplicate.id,
+                existingFileName = existingDuplicate.storedName,
+                existingFolderPath = existingFolderPath,
+                detectedAt = System.currentTimeMillis()
+            )
+            val added = duplicateDownloadStore?.addPending(pending) ?: false
+            if (added) {
+                notifier.notifyDuplicateDownload(
+                    duplicateId = duplicateId,
+                    fileName = pending.fileName,
+                    existingFolderPath = existingFolderPath,
+                    existingFileId = existingDuplicate.id
+                )
+            }
+            return false
+        }
+
+        val previous = activityDao.getBySourceKey(sourceKey)
+        val alreadyOrganized = previous?.status == OrganizationActivityStatus.ORGANIZED.name &&
+            previous.destinationFileId?.let { fileRepository.getFileById(it) } != null
+        if (alreadyOrganized) {
+            return false
+        }
+
+        Log.i(TAG, "Starting automatic organization (move) for: ${file.name}")
+        val result = organize(metadata, sourceKey, moveSourceFile = file)
+        return result is AppResult.Success
     }
 
     suspend fun analyzeExistingFiles(
@@ -281,7 +438,8 @@ class AutomaticOrganizationRepository(
 
     private suspend fun organize(
         metadata: IncomingMetadata,
-        sourceKey: String
+        sourceKey: String,
+        moveSourceFile: File? = null
     ): AppResult<OrganizationActivity> = operationMutex.withLock {
         try {
             val prior = activityDao.getBySourceKey(sourceKey)
@@ -430,7 +588,7 @@ class AutomaticOrganizationRepository(
                 )
                 else -> Unit
             }
-            succeed(
+            val activityResult = succeed(
                 prior,
                 sourceKey,
                 metadata,
@@ -440,6 +598,10 @@ class AutomaticOrganizationRepository(
                 createdFolder,
                 extractionWarning(extraction)
             )
+            if (moveSourceFile != null && activityResult is AppResult.Success) {
+                removeMovedSourceFile(moveSourceFile, saved)
+            }
+            activityResult
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -450,6 +612,88 @@ class AutomaticOrganizationRepository(
                 metadata,
                 "Automatic organization failed: ${error.localizedMessage ?: "Unknown error"}"
             )
+        }
+    }
+
+    private fun removeMovedSourceFile(sourceFile: File, savedCopy: FileItem) {
+        try {
+            if (!sourceFile.exists() || savedCopy.sizeBytes <= 0L) return
+            val canonical = sourceFile.canonicalPath
+            if (canonical.contains("/${com.example.intelligentfileorganizer.storage.SafStorageManager.ROOT_DIRECTORY_NAME}/") ||
+                canonical.contains("\\${com.example.intelligentfileorganizer.storage.SafStorageManager.ROOT_DIRECTORY_NAME}\\")
+            ) {
+                return
+            }
+            val deleted = sourceFile.delete()
+            if (deleted) {
+                Log.i(TAG, "Moved file cleanly (removed source copy from ${sourceFile.parentFile?.name}): ${sourceFile.name}")
+            } else {
+                Log.w(TAG, "Saved copy to ${savedCopy.folderPath}, but could not delete source file ${sourceFile.name}")
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not delete source file after move: ${sourceFile.name}", error)
+        }
+    }
+
+    private suspend fun findDuplicateExistingFile(
+        incomingUri: Uri,
+        sizeBytes: Long,
+        fileName: String,
+        mimeType: String,
+        excludeSourceKey: String?
+    ): FileItem? {
+        val activeFiles = fileRepository.getAllFiles()
+        val normalizedIncomingBase = normalizeComparableFileName(fileName)
+        val candidates = activeFiles.filter { candidate ->
+            (excludeSourceKey == null || candidate.sourceKey != excludeSourceKey) &&
+                (
+                    (sizeBytes > 0L && candidate.sizeBytes == sizeBytes) ||
+                        (candidate.sizeBytes <= 0L && (
+                            normalizeComparableFileName(candidate.storedName) == normalizedIncomingBase ||
+                                normalizeComparableFileName(candidate.originalName) == normalizedIncomingBase
+                            ))
+                    )
+        }
+        if (candidates.isEmpty()) return null
+
+        val incomingHash = computeSha256(incomingUri)
+        for (candidate in candidates) {
+            val existingHash = computeSha256(Uri.parse(candidate.documentUri))
+            if (incomingHash != null && existingHash != null) {
+                if (incomingHash == existingHash) return candidate
+            } else if (
+                (normalizeComparableFileName(candidate.storedName) == normalizedIncomingBase ||
+                    normalizeComparableFileName(candidate.originalName) == normalizedIncomingBase) &&
+                (mimeType.isBlank() || candidate.mimeType.equals(mimeType, ignoreCase = true))
+            ) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    private fun normalizeComparableFileName(name: String): String {
+        val ext = FileNameUtils.extractExtension(name)
+        val base = FileNameUtils.stripExtension(name)
+            .replace(Regex("\\s*\\(\\d+\\)$"), "")
+            .trim()
+            .lowercase()
+        return if (ext.isNotEmpty()) "$base.$ext" else base
+    }
+
+    private fun computeSha256(uri: Uri): String? {
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(8192)
+                var read: Int
+                while (stream.read(buffer).also { read = it } != -1) {
+                    digest.update(buffer, 0, read)
+                }
+                digest.digest().joinToString("") { "%02x".format(it) }
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -712,7 +956,8 @@ class AutomaticOrganizationRepository(
         val name = file.name
         if (!MimeTypeUtils.isSupported(null, name)) return null
         val sourcePath = file.canonicalPath
-        val monitoredRoots = DownloadAccessManager.getMonitoredRoots().map { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
+        val monitoredRoots = (monitoredRootsProvider?.invoke() ?: DownloadAccessManager.getMonitoredRoots())
+            .map { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
         val matchesRoot = monitoredRoots.any { rootPath ->
             sourcePath.startsWith(rootPath + File.separator) || sourcePath.equals(rootPath, ignoreCase = true)
         }
@@ -755,6 +1000,7 @@ class AutomaticOrganizationRepository(
                     }
                 } else if (child.isFile && MimeTypeUtils.isSupported(null, child.name)) {
                     if (!DownloadAccessManager.isExcludedFile(child) &&
+                        (monitoringBoundaryProvider?.isEligibleForAutomaticOrganization(child) != false) &&
                         installationBaselineManager.isDownloadedAfterBaseline(child)
                     ) {
                         result += child

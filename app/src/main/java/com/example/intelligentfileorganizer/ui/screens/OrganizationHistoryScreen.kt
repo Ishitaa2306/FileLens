@@ -1,11 +1,14 @@
 package com.example.intelligentfileorganizer.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,27 +16,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.PendingActions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,15 +35,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle.Event
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.intelligentfileorganizer.domain.model.OrganizationActivity
 import com.example.intelligentfileorganizer.domain.model.ReviewStatus
 import com.example.intelligentfileorganizer.ui.components.AppTopBar
+import com.example.intelligentfileorganizer.ui.components.EditorialCard
+import com.example.intelligentfileorganizer.ui.components.EmptyStatePanel
 import com.example.intelligentfileorganizer.ui.components.FolderPickerDialog
 import com.example.intelligentfileorganizer.ui.components.LoadingIndicator
+import com.example.intelligentfileorganizer.ui.components.PrimaryActionButton
+import com.example.intelligentfileorganizer.ui.components.SecondaryActionButton
+import com.example.intelligentfileorganizer.ui.components.StatusPill
+import com.example.intelligentfileorganizer.ui.components.StatusTone
+import com.example.intelligentfileorganizer.ui.theme.MutedSage
+import com.example.intelligentfileorganizer.ui.theme.Spacing
+import com.example.intelligentfileorganizer.util.FileNameUtils
 import com.example.intelligentfileorganizer.viewmodel.OrganizationHistoryViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -64,6 +68,10 @@ fun OrganizationHistoryScreen(
     val history by viewModel.history.collectAsStateWithLifecycle()
     val folderOptions by viewModel.folderOptions.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LifecycleEventEffect(Event.ON_RESUME) {
+        viewModel.loadFolders()
+    }
 
     LaunchedEffect(uiState.successMessage) {
         uiState.successMessage?.let {
@@ -92,9 +100,15 @@ fun OrganizationHistoryScreen(
 
     Scaffold(
         topBar = {
+            val pendingCount = history.count { it.reviewStatus == ReviewStatus.PENDING }
             AppTopBar(
-                title = "Organisation History",
-                canNavigateBack = true,
+                title = "Organization History",
+                subtitle = when {
+                    history.isEmpty() -> null
+                    pendingCount > 0 -> "$pendingCount pending review · ${history.size} total"
+                    else -> "${history.size} organized document${if (history.size == 1) "" else "s"}"
+                },
+                canNavigateBack = false,
                 onNavigateBack = onNavigateBack
             )
         },
@@ -103,7 +117,7 @@ fun OrganizationHistoryScreen(
     ) { paddingValues ->
         if (uiState.isLoading) {
             LoadingIndicator(
-                message = "Updating organisation record...",
+                message = "Updating organization record…",
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
@@ -112,54 +126,34 @@ fun OrganizationHistoryScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues),
+                    .padding(paddingValues)
+                    .padding(Spacing.lg),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(32.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.size(64.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "No organisation history yet",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Files organised automatically will appear here with their destination folders and review status.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                }
+                EmptyStatePanel(
+                    icon = Icons.Outlined.History,
+                    title = "No organization history yet",
+                    description = "Files sorted automatically or imported into FileLens will appear here in chronological order."
+                )
             }
         } else {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(
+                    start = Spacing.lg,
+                    end = Spacing.lg,
+                    top = Spacing.sm,
+                    bottom = Spacing.xl
+                ),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                items(history, key = { it.id }) { activity ->
-                    OrganizationHistoryItemCard(
+                itemsIndexed(history, key = { _, item -> item.id }) { index, activity ->
+                    TimelineActivityRow(
                         activity = activity,
+                        isFirst = index == 0,
+                        isLast = index == history.lastIndex,
                         onConfirm = { viewModel.confirmOrganization(activity.id) },
                         onMove = { viewModel.prepareMove(activity) }
                     )
@@ -170,172 +164,178 @@ fun OrganizationHistoryScreen(
 }
 
 @Composable
+private fun TimelineActivityRow(
+    activity: OrganizationActivity,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onConfirm: () -> Unit,
+    onMove: () -> Unit
+) {
+    val isConfirmed = activity.reviewStatus == ReviewStatus.CONFIRMED
+    val dotColor = if (isConfirmed) MutedSage else MaterialTheme.colorScheme.primary
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+    ) {
+        // Editorial timeline rail
+        Column(
+            modifier = Modifier
+                .width(24.dp)
+                .fillMaxHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(22.dp)
+                    .background(
+                        if (isFirst) MaterialTheme.colorScheme.background
+                        else MaterialTheme.colorScheme.outline
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .background(dotColor, CircleShape)
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .weight(1f)
+                    .background(
+                        if (isLast) MaterialTheme.colorScheme.background
+                        else MaterialTheme.colorScheme.outline
+                    )
+            )
+        }
+
+        Spacer(modifier = Modifier.width(Spacing.sm))
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = if (isLast) 0.dp else Spacing.md)
+        ) {
+            OrganizationHistoryItemCard(
+                activity = activity,
+                onConfirm = onConfirm,
+                onMove = onMove
+            )
+        }
+    }
+}
+
+@Composable
 fun OrganizationHistoryItemCard(
     activity: OrganizationActivity,
     onConfirm: () -> Unit,
     onMove: () -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault()) }
-    val formattedDate = remember(activity.createdAt) {
+    val dateFormat = remember { SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()) }
+    val formattedDate = remember(activity.createdAt, activity.updatedAt) {
         val timestamp = if (activity.createdAt > 0L) activity.createdAt else activity.updatedAt
         dateFormat.format(Date(timestamp))
     }
-    val folderName = activity.destinationFolderPath?.substringAfterLast(" / ")?.substringAfterLast('/')
-        ?: activity.destinationFolderPath
+    val displayName = FileNameUtils.displayFileName(storedName = activity.fileName)
+    val destinationDisplay = activity.destinationFolderPath
+        ?.replace(" / ", " › ")
         ?: "Unknown folder"
+    val isPending = activity.reviewStatus == ReviewStatus.PENDING
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(18.dp)
-                .fillMaxWidth()
+    EditorialCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Header: Status chip and date
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Status badge
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (activity.reviewStatus == ReviewStatus.CONFIRMED) {
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (activity.reviewStatus == ReviewStatus.CONFIRMED) {
-                                Icons.Default.CheckCircle
-                            } else {
-                                Icons.Default.PendingActions
-                            },
-                            contentDescription = null,
-                            tint = if (activity.reviewStatus == ReviewStatus.CONFIRMED) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.secondary
-                            },
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (activity.reviewStatus == ReviewStatus.CONFIRMED) "Confirmed" else "Pending Review",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (activity.reviewStatus == ReviewStatus.CONFIRMED) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            }
-                        )
-                    }
-                }
-
-                // Date
-                Text(
-                    text = formattedDate,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // File Name
+            StatusPill(
+                label = if (isPending) "Pending Review" else "Confirmed",
+                tone = if (isPending) StatusTone.ACCENT else StatusTone.READY,
+                showDot = true
+            )
             Text(
-                text = activity.fileName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                text = formattedDate,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Text(
+            text = displayName,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Outlined.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (activity.wasMoved) {
+                    "New destination: $destinationDisplay"
+                } else {
+                    "Destination: $destinationDisplay"
+                },
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+        }
 
+        if (activity.wasMoved || !activity.detail.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(6.dp))
-
-            // Current Destination Folder
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Folder,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Saved in: $folderName",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            // Was moved badge/label
-            if (activity.wasMoved) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.DriveFileMove,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f),
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Moved after initial organisation",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Action buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (activity.reviewStatus == ReviewStatus.PENDING) {
-                    Button(
-                        onClick = onConfirm,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Confirm", fontWeight = FontWeight.SemiBold)
+            val infoText = buildList {
+                if (activity.wasMoved) add("Destination updated by user")
+                activity.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+                    if (!activity.wasMoved || detail != "Destination corrected by the user.") {
+                        add(detail)
                     }
                 }
-
-                OutlinedButton(
-                    onClick = onMove,
-                    modifier = Modifier.weight(1.2f),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Move to another folder", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            }.joinToString(" · ")
+            if (infoText.isNotBlank()) {
+                Text(
+                    text = infoText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+            if (isPending) {
+                PrimaryActionButton(
+                    text = "Confirm",
+                    icon = Icons.Outlined.Check,
+                    onClick = onConfirm,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            SecondaryActionButton(
+                text = if (isPending) "Move" else "Move to another folder",
+                icon = Icons.AutoMirrored.Outlined.DriveFileMove,
+                onClick = onMove,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

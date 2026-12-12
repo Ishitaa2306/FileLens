@@ -14,6 +14,54 @@ class RetentionScheduler(private val context: Context) {
 
     companion object {
         fun getWorkName(fileId: Long): String = "retention_timer_file_$fileId"
+        fun getRecyclePurgeWorkName(fileId: Long): String = "recycle_bin_purge_file_$fileId"
+        fun getRecycleFolderPurgeWorkName(binFolderId: String): String = "recycle_bin_purge_folder_$binFolderId"
+        const val RECYCLE_BIN_PURGE_DAYS = 30L
+    }
+
+    /**
+     * Schedules permanent deletion of a recycled file after 30 days.
+     */
+    fun scheduleRecycleBinPurge(
+        fileId: Long,
+        delayMillis: Long = TimeUnit.DAYS.toMillis(RECYCLE_BIN_PURGE_DAYS)
+    ) {
+        val workName = getRecyclePurgeWorkName(fileId)
+        workManager.cancelUniqueWork(workName)
+        val request = OneTimeWorkRequestBuilder<RecycleBinPurgeWorker>()
+            .setInitialDelay(delayMillis.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
+            .build()
+        workManager.enqueueUniqueWork(
+            workName,
+            ExistingWorkPolicy.REPLACE,
+            request
+        )
+    }
+
+    fun cancelRecycleBinPurge(fileId: Long) {
+        workManager.cancelUniqueWork(getRecyclePurgeWorkName(fileId))
+    }
+
+    fun scheduleRecycleBinFolderPurge(
+        binFolderId: String,
+        delayMillis: Long = TimeUnit.DAYS.toMillis(RECYCLE_BIN_PURGE_DAYS)
+    ) {
+        val workName = getRecycleFolderPurgeWorkName(binFolderId)
+        workManager.cancelUniqueWork(workName)
+        val request = OneTimeWorkRequestBuilder<RecycleBinPurgeWorker>()
+            .setInitialDelay(delayMillis.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.MINUTES)
+            .build()
+        workManager.enqueueUniqueWork(
+            workName,
+            ExistingWorkPolicy.REPLACE,
+            request
+        )
+    }
+
+    fun cancelRecycleBinFolderPurge(binFolderId: String) {
+        workManager.cancelUniqueWork(getRecycleFolderPurgeWorkName(binFolderId))
     }
 
     /**

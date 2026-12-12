@@ -41,7 +41,7 @@ interface FolderDao {
     @Query("SELECT COUNT(*) FROM folders WHERE parentId = :parentId")
     suspend fun countSubfolders(parentId: Long): Int
 
-    @Query("SELECT COUNT(*) FROM files WHERE folderId = :folderId")
+    @Query("SELECT COUNT(*) FROM files WHERE folderId = :folderId AND isInRecycleBin = 0")
     suspend fun countFilesInFolder(folderId: Long): Int
 
     @Update

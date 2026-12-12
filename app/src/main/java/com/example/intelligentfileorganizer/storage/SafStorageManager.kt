@@ -188,19 +188,97 @@ open class SafStorageManager(private val context: Context) : FileMoveStorage {
     }
 
     /**
-     * Renames an existing SAF document.
+     * Renames an existing SAF document or directory.
      */
-    suspend fun renameDocument(documentUri: Uri, newName: String): AppResult<Uri> = withContext(Dispatchers.IO) {
+    open suspend fun renameDocument(documentUri: Uri, newName: String): AppResult<Uri> = withContext(Dispatchers.IO) {
         try {
             val sanitized = FileNameUtils.sanitizeFileName(newName)
             val updatedUri = DocumentsContract.renameDocument(context.contentResolver, documentUri, sanitized)
             if (updatedUri != null) {
                 AppResult.Success(updatedUri)
             } else {
-                AppResult.Error("Document provider failed to rename file.")
+                AppResult.Error("Document provider failed to rename item.")
             }
         } catch (e: Exception) {
             AppResult.Error("Rename failed: ${e.localizedMessage ?: "Unknown error"}", e)
+        }
+    }
+
+    /**
+     * Lists direct child entries of a SAF directory URI.
+     */
+    open suspend fun listDirectoryEntries(directoryUri: Uri): List<SafDirectoryEntry> = withContext(Dispatchers.IO) {
+        try {
+            val dirDoc = DocumentFile.fromTreeUri(context, directoryUri)
+                ?: DocumentFile.fromSingleUri(context, directoryUri)
+                ?: return@withContext emptyList()
+            if (!dirDoc.exists() || !dirDoc.isDirectory) return@withContext emptyList()
+            dirDoc.listFiles().mapNotNull { child ->
+                val childName = child.name ?: return@mapNotNull null
+                val docId = runCatching { DocumentsContract.getDocumentId(child.uri) }.getOrNull()
+                    ?: child.uri.toString()
+                SafDirectoryEntry(
+                    name = childName,
+                    uri = child.uri,
+                    documentId = docId,
+                    isDirectory = child.isDirectory,
+                    sizeBytes = if (child.isDirectory) 0L else child.length()
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Queries live metadata for a SAF document or directory URI if it currently exists.
+     */
+    open suspend fun getDocumentInfo(documentUri: Uri): SafDirectoryEntry? = withContext(Dispatchers.IO) {
+        try {
+            val doc = DocumentFile.fromTreeUri(context, documentUri)
+                ?: DocumentFile.fromSingleUri(context, documentUri)
+                ?: return@withContext null
+            if (!doc.exists()) return@withContext null
+            val docName = doc.name ?: return@withContext null
+            val docId = runCatching { DocumentsContract.getDocumentId(doc.uri) }.getOrNull()
+                ?: doc.uri.toString()
+            SafDirectoryEntry(
+                name = docName,
+                uri = doc.uri,
+                documentId = docId,
+                isDirectory = doc.isDirectory,
+                sizeBytes = if (doc.isDirectory) 0L else doc.length()
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Copies a SAF or content URI stream into an app-private file (e.g., private Recycle Bin storage).
+     */
+    open suspend fun copyToPrivateFile(sourceUri: Uri, targetFile: java.io.File): AppResult<Long> = withContext(Dispatchers.IO) {
+        try {
+            targetFile.parentFile?.mkdirs()
+            var bytesWritten = 0L
+            context.contentResolver.openInputStream(sourceUri).use { inStream ->
+                if (inStream == null) {
+                    return@withContext AppResult.Error("Could not read file contents for Recycle Bin.")
+                }
+                targetFile.outputStream().use { outStream ->
+                    val buffer = ByteArray(8192)
+                    var read: Int
+                    while (inStream.read(buffer).also { read = it } != -1) {
+                        outStream.write(buffer, 0, read)
+                        bytesWritten += read
+                    }
+                    outStream.flush()
+                }
+            }
+            AppResult.Success(bytesWritten)
+        } catch (e: Exception) {
+            runCatching { if (targetFile.exists()) targetFile.delete() }
+            AppResult.Error("Failed to move file to Recycle Bin: ${e.localizedMessage ?: "I/O error"}", e)
         }
     }
 
@@ -211,7 +289,7 @@ open class SafStorageManager(private val context: Context) : FileMoveStorage {
         deleteDocumentBlocking(documentUri)
     }
 
-    suspend fun previewFolderDeletion(folderUri: Uri): AppResult<SafFolderSummary> =
+    open suspend fun previewFolderDeletion(folderUri: Uri): AppResult<SafFolderSummary> =
         withContext(Dispatchers.IO) {
             try {
                 val nodes = collectFolderDeletionTree(folderUri)
@@ -226,7 +304,7 @@ open class SafStorageManager(private val context: Context) : FileMoveStorage {
             }
         }
 
-    suspend fun deleteFolderRecursively(
+    open suspend fun deleteFolderRecursively(
         folderUri: Uri,
         expectedSummary: SafFolderSummary
     ): AppResult<SafFolderDeletionReport> = withContext(Dispatchers.IO) {
@@ -259,6 +337,15 @@ open class SafStorageManager(private val context: Context) : FileMoveStorage {
     }
 
     private fun deleteDocumentBlocking(documentUri: Uri): Boolean {
+        if (documentUri.scheme == "file") {
+            return try {
+                val path = documentUri.path ?: return false
+                val file = java.io.File(path)
+                !file.exists() || file.delete()
+            } catch (_: Exception) {
+                false
+            }
+        }
         val contractDeleted = try {
             DocumentsContract.deleteDocument(context.contentResolver, documentUri)
         } catch (_: Exception) {
@@ -334,6 +421,14 @@ data class SavedDocumentResult(
     val documentUri: Uri,
     val documentId: String,
     val storedName: String,
+    val sizeBytes: Long
+)
+
+data class SafDirectoryEntry(
+    val name: String,
+    val uri: Uri,
+    val documentId: String,
+    val isDirectory: Boolean,
     val sizeBytes: Long
 )
 

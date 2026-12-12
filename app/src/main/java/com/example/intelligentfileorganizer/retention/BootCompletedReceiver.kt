@@ -56,6 +56,25 @@ class RetentionReconciliationWorker(
             }
         }
 
+        // 3. Purge expired Recycle Bin items (older than 30 days) and reschedule remaining ones
+        val fileRepository = app.container.fileRepository
+        fileRepository.purgeExpiredRecycleBinFiles(now)
+        val remainingRecycled = fileDao.getRecycleBinFiles()
+        val thirtyDaysMs = java.util.concurrent.TimeUnit.DAYS.toMillis(
+            com.example.intelligentfileorganizer.data.repository.FileRepository.RECYCLE_BIN_RETENTION_DAYS
+        )
+        for (recycled in remainingRecycled) {
+            val purgeAt = recycled.expiryTimestamp
+                ?: recycled.recycledAt?.plus(thirtyDaysMs)
+                ?: continue
+            val remaining = (purgeAt - now).coerceAtLeast(0L)
+            scheduler.scheduleRecycleBinPurge(recycled.id, remaining)
+        }
+        for (recycledFolder in app.container.recycledFolderStore.getAll()) {
+            val remaining = (recycledFolder.expiryTimestamp - now).coerceAtLeast(0L)
+            scheduler.scheduleRecycleBinFolderPurge(recycledFolder.id, remaining)
+        }
+
         return Result.success()
     }
 }

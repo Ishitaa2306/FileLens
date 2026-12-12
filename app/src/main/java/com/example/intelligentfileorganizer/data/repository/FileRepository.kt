@@ -23,6 +23,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
+import java.io.File
+import java.util.concurrent.TimeUnit
+
 class FileRepository(
     private val fileDao: FileDao,
     private val folderDao: FolderDao,
@@ -30,7 +33,9 @@ class FileRepository(
     private val analysisRepository: AnalysisRepository,
     private val fileMoveStorage: FileMoveStorage = safStorageManager,
     private val organizationActivityDao: OrganizationActivityDao? = null,
-    private val storageConfigDao: StorageConfigDao? = null
+    private val storageConfigDao: StorageConfigDao? = null,
+    private val recycleBinDir: File? = null,
+    private val recycledFolderStore: RecycledFolderStore? = null
 ) {
 
     fun observeRecentFiles(limit: Int = 10): Flow<List<FileItem>> {
@@ -143,8 +148,10 @@ class FileRepository(
         val sanitized = FileNameUtils.sanitizeFileName(newName, fallback = entity.storedName)
         val newFullName = FileNameUtils.ensureExtension(sanitized, entity.extension)
 
+        val folderName = folderDao.getFolderById(entity.folderId)?.name.orEmpty()
+
         if (newFullName == entity.storedName) {
-            return AppResult.Success(entity.toDomain())
+            return AppResult.Success(entity.toDomain(folderPath = folderName))
         }
 
         // Rename in SAF
@@ -161,7 +168,7 @@ class FileRepository(
         )
         fileDao.updateFile(updatedEntity)
 
-        return AppResult.Success(updatedEntity.toDomain())
+        return AppResult.Success(updatedEntity.toDomain(folderPath = folderName))
     }
 
     suspend fun moveFileToFolder(fileId: Long, targetFolderId: Long): AppResult<FileItem> =
@@ -497,11 +504,44 @@ class FileRepository(
         val entity = fileDao.getFileById(fileId) ?: return AppResult.Error("File not found.")
         if (entity.isInRecycleBin) return AppResult.Success(entity.toDomain("Recycle Bin"))
 
-        val binFolder = getOrCreateRecycleBinFolder()
-            ?: return AppResult.Error("Failed to access or create Recycle Bin folder.")
-
         val originalFolder = folderDao.getFolderById(entity.folderId)
         val originalFolderName = originalFolder?.name ?: "Root"
+        val now = System.currentTimeMillis()
+        val purgeTimestamp = now + TimeUnit.DAYS.toMillis(RECYCLE_BIN_RETENTION_DAYS)
+
+        if (recycleBinDir != null) {
+            val safeName = FileNameUtils.sanitizeFileName(entity.storedName, fallback = "file_${entity.id}")
+            val privateBinFile = File(recycleBinDir, "${entity.id}_$safeName")
+            val sourceUri = Uri.parse(entity.documentUri)
+
+            val copyResult = safStorageManager.copyToPrivateFile(sourceUri, privateBinFile)
+            if (copyResult is AppResult.Error) {
+                return AppResult.Error(copyResult.message, copyResult.cause)
+            }
+
+            val deletedFromStorage = safStorageManager.deleteDocument(sourceUri)
+            if (!deletedFromStorage && safStorageManager.getDocumentInfo(sourceUri) != null) {
+                runCatching { if (privateBinFile.exists()) privateBinFile.delete() }
+                return AppResult.Error("Could not remove the file from device storage.")
+            }
+
+            val finalEntity = entity.copy(
+                documentUri = Uri.fromFile(privateBinFile).toString(),
+                documentId = privateBinFile.canonicalPath,
+                isInRecycleBin = true,
+                recycledAt = now,
+                originalFolderId = entity.folderId,
+                originalFolderPath = originalFolderName,
+                retentionStatus = com.example.intelligentfileorganizer.domain.model.RetentionStatus.RECYCLED.name,
+                expiryTimestamp = purgeTimestamp,
+                updatedAt = now
+            )
+            fileDao.updateFile(finalEntity)
+            return AppResult.Success(finalEntity.toDomain("Recycle Bin"))
+        }
+
+        val binFolder = getOrCreateRecycleBinFolder()
+            ?: return AppResult.Error("Failed to access or create Recycle Bin folder.")
 
         val moveResult = moveFileToFolder(fileId, binFolder.id)
         if (moveResult is AppResult.Error) {
@@ -511,11 +551,12 @@ class FileRepository(
         val updatedEntity = fileDao.getFileById(fileId) ?: return AppResult.Error("File missing after move.")
         val finalEntity = updatedEntity.copy(
             isInRecycleBin = true,
-            recycledAt = System.currentTimeMillis(),
+            recycledAt = now,
             originalFolderId = entity.folderId,
             originalFolderPath = originalFolderName,
             retentionStatus = com.example.intelligentfileorganizer.domain.model.RetentionStatus.RECYCLED.name,
-            expiryTimestamp = null
+            expiryTimestamp = purgeTimestamp,
+            updatedAt = now
         )
         fileDao.updateFile(finalEntity)
         return AppResult.Success(finalEntity.toDomain(binFolder.name))
@@ -525,29 +566,334 @@ class FileRepository(
         val entity = fileDao.getFileById(fileId) ?: return AppResult.Error("File not found.")
         if (!entity.isInRecycleBin) return AppResult.Success(entity.toDomain())
 
-        // Target folder is originalFolderId, or fallback to first available folder or root
+        // Target folder is originalFolderId, or fallback to first available non-bin root folder
         val targetFolderId = entity.originalFolderId?.let { id ->
-            folderDao.getFolderById(id)?.id
-        } ?: folderDao.getRootFolders().firstOrNull { it.name != SafStorageManager.RECYCLE_BIN_FOLDER_NAME }?.id
-        ?: return AppResult.Error("No valid folder available to restore file to.")
+            folderDao.getFolderById(id)?.takeIf {
+                !it.name.equals(SafStorageManager.RECYCLE_BIN_FOLDER_NAME, ignoreCase = true)
+            }?.id
+        } ?: folderDao.getRootFolders().firstOrNull {
+            !it.name.equals(SafStorageManager.RECYCLE_BIN_FOLDER_NAME, ignoreCase = true)
+        }?.id
+            ?: return AppResult.Error("No valid folder available to restore file to.")
+
+        val destinationFolder = folderDao.getFolderById(targetFolderId)
+            ?: return AppResult.Error("Destination folder not found.")
+
+        val sourceUri = Uri.parse(entity.documentUri)
+        if (sourceUri.scheme == "file") {
+            val copyResult = fileMoveStorage.saveFileToFolder(
+                sourceUri = sourceUri,
+                destinationFolderUri = Uri.parse(destinationFolder.documentUri),
+                desiredFileName = entity.storedName,
+                mimeType = entity.mimeType
+            )
+            if (copyResult is AppResult.Error) {
+                return AppResult.Error("Failed to restore file: ${copyResult.message}", copyResult.cause)
+            }
+            val copied = (copyResult as AppResult.Success).data
+            val restoredEntity = entity.copy(
+                storedName = copied.storedName,
+                sizeBytes = copied.sizeBytes,
+                documentUri = copied.documentUri.toString(),
+                documentId = copied.documentId,
+                folderId = targetFolderId,
+                isInRecycleBin = false,
+                recycledAt = null,
+                originalFolderId = null,
+                originalFolderPath = null,
+                retentionDuration = null,
+                expiryTimestamp = null,
+                retentionStatus = com.example.intelligentfileorganizer.domain.model.RetentionStatus.ACTIVE.name,
+                updatedAt = System.currentTimeMillis()
+            )
+            fileDao.updateFile(restoredEntity)
+            runCatching { sourceUri.path?.let { File(it).delete() } }
+            return AppResult.Success(restoredEntity.toDomain(destinationFolder.name))
+        }
 
         val moveResult = moveFileToFolder(fileId, targetFolderId)
         if (moveResult is AppResult.Error) {
             return AppResult.Error("Failed to restore file: ${moveResult.message}", moveResult.cause)
         }
 
-        val destinationFolder = folderDao.getFolderById(targetFolderId)
         val updatedEntity = fileDao.getFileById(fileId) ?: return AppResult.Error("File missing after restore.")
         val finalEntity = updatedEntity.copy(
             isInRecycleBin = false,
             recycledAt = null,
             originalFolderId = null,
             originalFolderPath = null,
+            retentionDuration = null,
+            expiryTimestamp = null,
             retentionStatus = com.example.intelligentfileorganizer.domain.model.RetentionStatus.ACTIVE.name,
             updatedAt = System.currentTimeMillis()
         )
         fileDao.updateFile(finalEntity)
-        return AppResult.Success(finalEntity.toDomain(destinationFolder?.name.orEmpty()))
+        return AppResult.Success(finalEntity.toDomain(destinationFolder.name))
+    }
+
+    suspend fun purgeExpiredRecycleBinFiles(now: Long = System.currentTimeMillis()): Int {
+        val maxAgeMillis = TimeUnit.DAYS.toMillis(RECYCLE_BIN_RETENTION_DAYS)
+        var purgedCount = 0
+        for (entity in fileDao.getRecycleBinFiles()) {
+            val expiredByAge = entity.recycledAt != null && (now - entity.recycledAt) >= maxAgeMillis
+            val expiredByTimestamp = entity.expiryTimestamp != null && now >= entity.expiryTimestamp
+            if (expiredByAge || expiredByTimestamp) {
+                if (deleteFile(entity.id)) {
+                    purgedCount++
+                }
+            }
+        }
+        recycledFolderStore?.getAll()?.forEach { folder ->
+            val expiredByAge = (now - folder.recycledAt) >= maxAgeMillis
+            val expiredByTimestamp = now >= folder.expiryTimestamp
+            if (expiredByAge || expiredByTimestamp) {
+                if (permanentlyDeleteRecycledFolder(folder.id)) {
+                    purgedCount++
+                }
+            }
+        }
+        return purgedCount
+    }
+
+    fun observeRecycledFolders(): Flow<List<RecycledFolderItem>> =
+        recycledFolderStore?.recycledFolders ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    suspend fun moveFolderToRecycleBin(
+        folderId: Long,
+        expectedSummary: SafFolderSummary
+    ): AppResult<RecycledFolderItem> = withContext(NonCancellable) {
+        val binDir = recycleBinDir
+            ?: return@withContext AppResult.Error("Recycle Bin storage is unavailable.")
+        val store = recycledFolderStore
+            ?: return@withContext AppResult.Error("Recycle Bin folder store is unavailable.")
+        val root = folderDao.getFolderById(folderId)
+            ?: return@withContext AppResult.Error("The selected folder could not be found.")
+        if (root.name.equals(SafStorageManager.RECYCLE_BIN_FOLDER_NAME, ignoreCase = true)) {
+            return@withContext AppResult.Error("The Recycle Bin folder cannot be deleted.")
+        }
+
+        val subtreeFolders = getFolderSubtree(root)
+        val relPathById = mutableMapOf<Long, String>()
+        relPathById[root.id] = ""
+        val archivedSubfolders = mutableListOf<RecycledArchivedSubfolder>()
+        for (folder in subtreeFolders) {
+            if (folder.id == root.id) continue
+            val parentRel = folder.parentId?.let { relPathById[it] }.orEmpty()
+            val rel = if (parentRel.isEmpty()) folder.name else "$parentRel/${folder.name}"
+            relPathById[folder.id] = rel
+            archivedSubfolders += RecycledArchivedSubfolder(
+                relativePath = rel,
+                name = folder.name,
+                parentRelativePath = parentRel.ifEmpty { null },
+                createdAt = folder.createdAt
+            )
+        }
+
+        val subtreeFiles = subtreeFolders.flatMap { folder ->
+            fileDao.getFilesByFolder(folder.id)
+        }
+
+        val now = System.currentTimeMillis()
+        val binId = "folder_${root.id}_$now"
+        val archiveDir = File(File(binDir, "folders"), binId).apply { mkdirs() }
+        archivedSubfolders.forEach { sub ->
+            File(archiveDir, sub.relativePath).mkdirs()
+        }
+
+        val archivedFiles = mutableListOf<RecycledArchivedFile>()
+        var totalSizeBytes = 0L
+        for ((index, file) in subtreeFiles.withIndex()) {
+            val folderRel = relPathById[file.folderId].orEmpty()
+            val safeName = FileNameUtils.sanitizeFileName(file.storedName, fallback = "file_${file.id}")
+            val archiveFileName = "${index}_$safeName"
+            val relArchivePath = if (folderRel.isEmpty()) archiveFileName else "$folderRel/$archiveFileName"
+            val targetArchiveFile = File(archiveDir, relArchivePath)
+            val copyResult = safStorageManager.copyToPrivateFile(Uri.parse(file.documentUri), targetArchiveFile)
+            if (copyResult is AppResult.Error) {
+                archiveDir.deleteRecursively()
+                return@withContext AppResult.Error(copyResult.message, copyResult.cause)
+            }
+            val copiedBytes = (copyResult as AppResult.Success).data
+            totalSizeBytes += if (file.sizeBytes > 0L) file.sizeBytes else copiedBytes
+            archivedFiles += RecycledArchivedFile(
+                relativeArchivePath = relArchivePath,
+                folderRelativePath = folderRel,
+                originalName = file.originalName,
+                storedName = file.storedName,
+                mimeType = file.mimeType,
+                extension = file.extension,
+                sizeBytes = if (file.sizeBytes > 0L) file.sizeBytes else copiedBytes,
+                importedAt = file.importedAt,
+                sourceKey = file.sourceKey,
+                originalSourceUri = file.originalSourceUri
+            )
+        }
+
+        val originalParentPath = resolveReadableParentPath(root.parentId)
+
+        when (val deleteResult = deleteFolderWithoutCancellation(folderId, expectedSummary)) {
+            is AppResult.Error -> {
+                archiveDir.deleteRecursively()
+                return@withContext AppResult.Error(deleteResult.message, deleteResult.cause)
+            }
+            AppResult.Loading -> {
+                archiveDir.deleteRecursively()
+                return@withContext AppResult.Error("Folder deletion did not complete.")
+            }
+            is AppResult.Success -> {
+                val item = RecycledFolderItem(
+                    id = binId,
+                    name = root.name,
+                    originalParentId = root.parentId,
+                    originalParentPath = originalParentPath,
+                    recycledAt = now,
+                    expiryTimestamp = now + TimeUnit.DAYS.toMillis(RECYCLE_BIN_RETENTION_DAYS),
+                    totalFilesCount = archivedFiles.size,
+                    totalSubfoldersCount = archivedSubfolders.size,
+                    totalSizeBytes = totalSizeBytes,
+                    archiveDirPath = archiveDir.canonicalPath,
+                    subfolders = archivedSubfolders,
+                    files = archivedFiles
+                )
+                store.add(item)
+                return@withContext AppResult.Success(item)
+            }
+        }
+    }
+
+    suspend fun restoreFolderFromRecycleBin(recycledFolderId: String): AppResult<com.example.intelligentfileorganizer.domain.model.FolderItem> =
+        withContext(NonCancellable) {
+            val store = recycledFolderStore
+                ?: return@withContext AppResult.Error("Recycle Bin folder store is unavailable.")
+            val item = store.getById(recycledFolderId)
+                ?: return@withContext AppResult.Error("Deleted folder could not be found in Recycle Bin.")
+            val config = storageConfigDao?.getStorageConfig()
+                ?: return@withContext AppResult.Error("Storage is not configured.")
+
+            val parentEntity = item.originalParentId?.let { folderDao.getFolderById(it) }
+            val targetParentId = parentEntity?.id
+            val targetParentUri = if (parentEntity != null) {
+                Uri.parse(parentEntity.documentUri)
+            } else {
+                when (val rootResult = safStorageManager.getOrCreateAppRootDirectory(Uri.parse(config.treeUri))) {
+                    is AppResult.Success -> rootResult.data.uri
+                    is AppResult.Error -> return@withContext AppResult.Error(rootResult.message, rootResult.cause)
+                    AppResult.Loading -> return@withContext AppResult.Error("Storage is busy.")
+                }
+            }
+
+            val existingSiblingNames = (if (targetParentId == null) {
+                folderDao.getRootFolders()
+            } else {
+                folderDao.getSubfolders(targetParentId)
+            }).mapTo(mutableSetOf()) { it.name }
+            val restoredRootName = FileNameUtils.generateUniqueName(item.name, existingSiblingNames)
+
+            val rootDirResult = safStorageManager.createDirectory(targetParentUri, restoredRootName)
+            if (rootDirResult is AppResult.Error) {
+                return@withContext AppResult.Error(rootDirResult.message, rootDirResult.cause)
+            }
+            val rootDoc = (rootDirResult as AppResult.Success).data
+            val restoredRootId = folderDao.insertFolder(
+                FolderEntity(
+                    name = rootDoc.name ?: restoredRootName,
+                    parentId = targetParentId,
+                    documentId = rootDoc.uri.toString(),
+                    documentUri = rootDoc.uri.toString(),
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+
+            val restoredFoldersByRelPath = mutableMapOf<String, Pair<Long, Uri>>()
+            restoredFoldersByRelPath[""] = restoredRootId to rootDoc.uri
+
+            for (sub in item.subfolders) {
+                val (parentId, parentUri) = restoredFoldersByRelPath[sub.parentRelativePath.orEmpty()]
+                    ?: (restoredRootId to rootDoc.uri)
+                val subDirResult = safStorageManager.createDirectory(parentUri, sub.name)
+                if (subDirResult is AppResult.Success) {
+                    val subDoc = subDirResult.data
+                    val subId = folderDao.insertFolder(
+                        FolderEntity(
+                            name = subDoc.name ?: sub.name,
+                            parentId = parentId,
+                            documentId = subDoc.uri.toString(),
+                            documentUri = subDoc.uri.toString(),
+                            createdAt = sub.createdAt
+                        )
+                    )
+                    restoredFoldersByRelPath[sub.relativePath] = subId to subDoc.uri
+                }
+            }
+
+            val archiveDir = File(item.archiveDirPath)
+            for (archivedFile in item.files) {
+                val sourceFile = File(archiveDir, archivedFile.relativeArchivePath)
+                if (!sourceFile.exists()) continue
+                val (destFolderId, destFolderUri) = restoredFoldersByRelPath[archivedFile.folderRelativePath]
+                    ?: (restoredRootId to rootDoc.uri)
+                val savedResult = fileMoveStorage.saveFileToFolder(
+                    sourceUri = Uri.fromFile(sourceFile),
+                    destinationFolderUri = destFolderUri,
+                    desiredFileName = archivedFile.storedName,
+                    mimeType = archivedFile.mimeType
+                )
+                if (savedResult is AppResult.Success) {
+                    val savedDoc = savedResult.data
+                    val safeSourceKey = archivedFile.sourceKey?.takeIf { key ->
+                        fileDao.getFileBySourceKey(key) == null
+                    }
+                    fileDao.insertFile(
+                        FileEntity(
+                            originalName = archivedFile.originalName,
+                            storedName = savedDoc.storedName,
+                            mimeType = archivedFile.mimeType,
+                            extension = archivedFile.extension,
+                            sizeBytes = savedDoc.sizeBytes,
+                            documentUri = savedDoc.documentUri.toString(),
+                            documentId = savedDoc.documentId,
+                            folderId = destFolderId,
+                            importedAt = archivedFile.importedAt,
+                            updatedAt = System.currentTimeMillis(),
+                            sourceKey = safeSourceKey,
+                            originalSourceUri = archivedFile.originalSourceUri
+                        )
+                    )
+                }
+            }
+
+            store.remove(recycledFolderId)
+            runCatching { archiveDir.deleteRecursively() }
+
+            AppResult.Success(
+                com.example.intelligentfileorganizer.domain.model.FolderItem(
+                    id = restoredRootId,
+                    name = rootDoc.name ?: restoredRootName,
+                    parentId = targetParentId,
+                    documentId = rootDoc.uri.toString(),
+                    documentUri = rootDoc.uri.toString(),
+                    subfoldersCount = item.totalSubfoldersCount,
+                    filesCount = item.totalFilesCount
+                )
+            )
+        }
+
+    fun permanentlyDeleteRecycledFolder(recycledFolderId: String): Boolean {
+        val removed = recycledFolderStore?.remove(recycledFolderId) ?: return false
+        runCatching { File(removed.archiveDirPath).deleteRecursively() }
+        return true
+    }
+
+    private suspend fun resolveReadableParentPath(parentId: Long?): String {
+        if (parentId == null) return "Root"
+        val segments = mutableListOf<String>()
+        var current: Long? = parentId
+        while (current != null) {
+            val folder = folderDao.getFolderById(current) ?: break
+            segments.add(0, folder.name)
+            current = folder.parentId
+        }
+        return if (segments.isEmpty()) "Root" else segments.joinToString(" › ")
     }
 
     fun observeRecycleBinFiles(): Flow<List<FileItem>> {
@@ -576,8 +922,9 @@ class FileRepository(
         }
     }
 
-    private companion object {
-        const val TAG = "FileRepository"
+    companion object {
+        private const val TAG = "FileRepository"
+        const val RECYCLE_BIN_RETENTION_DAYS = 30L
     }
 }
 

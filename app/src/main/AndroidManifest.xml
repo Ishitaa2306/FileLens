@@ -78,6 +78,11 @@
             android:name=".retention.RetentionNotificationReceiver"
             android:exported="false" />
 
+        <!-- BroadcastReceiver for Duplicate Download Notification Actions -->
+        <receiver
+            android:name=".data.repository.DuplicateNotificationReceiver"
+            android:exported="false" />
+
         <!-- BroadcastReceiver for Boot Completed (Reconcile Timers) -->
         <receiver
             android:name=".retention.BootCompletedReceiver"

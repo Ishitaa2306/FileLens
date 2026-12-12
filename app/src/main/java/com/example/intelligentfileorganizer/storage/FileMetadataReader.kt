@@ -38,10 +38,22 @@ class FileMetadataReader(private val context: Context) {
             } catch (e: Exception) {
                 // If query fails, fallback below
             }
+            if (sizeBytes <= 0L) {
+                try {
+                    contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                        if (afd.length > 0L) {
+                            sizeBytes = afd.length
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        } else if (uri.scheme == "file") {
+            sizeBytes = uri.path?.let { java.io.File(it).takeIf(java.io.File::exists)?.length() } ?: 0L
         }
 
         if (displayName.isNullOrBlank()) {
-            displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "unnamed_file"
+            val rawSegment = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+            displayName = rawSegment?.takeIf { it.isNotBlank() } ?: "unnamed_file"
         }
 
         // Sanitize display name
@@ -54,7 +66,18 @@ class FileMetadataReader(private val context: Context) {
             null
         }
         val resolvedMime = MimeTypeUtils.resolveMimeType(declaredMime, displayName)
-        val extension = FileNameUtils.extractExtension(displayName!!)
+        var extension = FileNameUtils.extractExtension(displayName!!)
+        if (extension.isEmpty()) {
+            val mimeExt = FileNameUtils.extensionForMimeType(resolvedMime)
+            if (mimeExt.isNotEmpty()) {
+                extension = mimeExt
+                if (FileNameUtils.isOpaqueIdentifier(displayName) || displayName.all(Char::isDigit)) {
+                    displayName = "Document_${displayName!!.take(8)}.$mimeExt"
+                } else {
+                    displayName = "$displayName.$mimeExt"
+                }
+            }
+        }
 
         return IncomingMetadata(
             uri = uri,

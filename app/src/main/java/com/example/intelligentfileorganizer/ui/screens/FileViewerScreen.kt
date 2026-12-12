@@ -110,6 +110,36 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FitScreen
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.ui.draw.clip
+import com.example.intelligentfileorganizer.ui.components.EditorialCard
+import com.example.intelligentfileorganizer.ui.components.FileTypeIconBadge
+import com.example.intelligentfileorganizer.ui.components.LoadingIndicator
+import com.example.intelligentfileorganizer.ui.components.PrimaryActionButton
+import com.example.intelligentfileorganizer.ui.components.SecondaryActionButton
+import com.example.intelligentfileorganizer.ui.components.StatusPill
+import com.example.intelligentfileorganizer.ui.components.StatusTone
+import com.example.intelligentfileorganizer.ui.components.formatRetentionBadge
+import com.example.intelligentfileorganizer.ui.theme.Spacing
+import com.example.intelligentfileorganizer.util.FileNameUtils
+import com.example.intelligentfileorganizer.util.MimeTypeUtils
 import com.example.intelligentfileorganizer.storage.BoundedTextPreview
 import com.example.intelligentfileorganizer.storage.FilePreviewKind
 import com.example.intelligentfileorganizer.storage.OfficeDocumentLoader
@@ -171,9 +201,23 @@ fun FileViewerScreen(
         }
     }
 
-    val displayFileName = uiState.currentFileName.ifEmpty { fileName }
+    val rawDisplayFileName = uiState.currentFileName.ifEmpty { fileName }
     val displayUri = uiState.currentDocumentUri.ifEmpty { documentUri }
     val displayMimeType = uiState.currentMimeType.ifEmpty { mimeType }
+    val displayFileName = remember(rawDisplayFileName, uiState.fileItem, displayMimeType) {
+        FileNameUtils.displayFileName(
+            storedName = rawDisplayFileName,
+            originalName = uiState.fileItem?.originalName,
+            mimeType = displayMimeType,
+            extension = uiState.fileItem?.extension
+        )
+    }
+    val readableType = remember(displayMimeType, displayFileName) {
+        MimeTypeUtils.getReadableType(displayMimeType, FileNameUtils.extractExtension(displayFileName))
+    }
+    val retentionBadge = remember(uiState.fileItem) {
+        uiState.fileItem?.let { formatRetentionBadge(it) }
+    }
 
     val previewKind = remember(displayMimeType, displayFileName) {
         resolveFilePreviewKind(displayMimeType, displayFileName)
@@ -254,16 +298,29 @@ fun FileViewerScreen(
         topBar = {
             AppTopBar(
                 title = displayFileName,
+                subtitle = buildList {
+                    add(readableType)
+                    uiState.fileItem?.let {
+                        if (it.sizeBytes > 0) add(FileNameUtils.formatFileSize(it.sizeBytes))
+                    }
+                    retentionBadge?.let { add(it.first) }
+                }.joinToString(" · "),
                 canNavigateBack = true,
                 onNavigateBack = onNavigateBack,
+                containerColor = MaterialTheme.colorScheme.surface,
+                showBottomDivider = true,
                 actions = {
                     Box {
                         IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                            Icon(
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = "Document options"
+                            )
                         }
                         DropdownMenu(
                             expanded = showMenu,
-                            onDismissRequest = { showMenu = false }
+                            onDismissRequest = { showMenu = false },
+                            containerColor = MaterialTheme.colorScheme.surface
                         ) {
                             DropdownMenuItem(
                                 text = { Text("About") },
@@ -272,7 +329,7 @@ fun FileViewerScreen(
                                     showAboutSheet = true
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Info, contentDescription = null)
+                                    Icon(Icons.Outlined.Info, contentDescription = null)
                                 }
                             )
                             DropdownMenuItem(
@@ -282,7 +339,7 @@ fun FileViewerScreen(
                                     showTimerDialog = true
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Timer, contentDescription = null)
+                                    Icon(Icons.Outlined.Schedule, contentDescription = null)
                                 }
                             )
                             DropdownMenuItem(
@@ -292,7 +349,7 @@ fun FileViewerScreen(
                                     showRenameDialog = true
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Edit, contentDescription = null)
+                                    Icon(Icons.Outlined.Edit, contentDescription = null)
                                 }
                             )
                         }
@@ -379,7 +436,7 @@ fun FileViewerScreen(
 
     if (showRenameDialog) {
         RenameFileDialog(
-            currentName = displayFileName,
+            currentName = rawDisplayFileName,
             onDismiss = { showRenameDialog = false },
             onConfirm = { newName ->
                 showRenameDialog = false
@@ -398,50 +455,45 @@ private fun ViewerBottomToolbar(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp
+        tonalElevation = 0.dp
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            when (previewKind) {
-                FilePreviewKind.IMAGE -> {
-                    TextButton(onClick = onShare) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share")
-                    }
-                    TextButton(onClick = onPrint) {
-                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Print")
-                    }
+        Column(modifier = Modifier.navigationBarsPadding()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onShare) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Share",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
-                FilePreviewKind.PDF -> {
-                    TextButton(onClick = onShare) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share")
-                    }
+                if (previewKind != FilePreviewKind.UNSUPPORTED) {
                     TextButton(onClick = onPrint) {
-                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Icon(
+                            imageVector = Icons.Outlined.Print,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
-                        Text("Print")
-                    }
-                }
-                else -> {
-                    TextButton(onClick = onShare) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share")
-                    }
-                    TextButton(onClick = onPrint) {
-                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Print")
+                        Text(
+                            text = if (previewKind == FilePreviewKind.PDF) "Print" else "Export",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }
@@ -459,108 +511,184 @@ fun AboutDocumentSheet(
     onSetTimerClick: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val dateFormat = remember { SimpleDateFormat("dd MMMM yyyy, HH:mm", Locale.getDefault()) }
-    val simpleDate = remember { SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()) }
+    val dateFormat = remember { SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.getDefault()) }
+    val displayName = FileNameUtils.displayFileName(
+        storedName = currentFileName,
+        originalName = fileItem?.originalName,
+        mimeType = currentMimeType,
+        extension = fileItem?.extension
+    )
+    val readableType = MimeTypeUtils.getReadableType(
+        currentMimeType,
+        fileItem?.extension ?: FileNameUtils.extractExtension(displayName)
+    )
+
+    val duration = fileItem?.retentionDuration
+    val expiry = fileItem?.expiryTimestamp
+    val now = System.currentTimeMillis()
+    val retentionTone = when {
+        fileItem?.isInRecycleBin == true -> StatusTone.WARNING
+        duration.isNullOrBlank() -> StatusTone.NEUTRAL
+        duration.equals(RetentionDuration.FOREVER.label, ignoreCase = true) -> StatusTone.READY
+        expiry != null && now >= expiry -> StatusTone.WARNING
+        expiry != null -> StatusTone.ACCENT
+        else -> StatusTone.NEUTRAL
+    }
+    val retentionStatusLabel = when {
+        fileItem?.isInRecycleBin == true -> "In Recycle Bin"
+        duration.isNullOrBlank() -> "No timer"
+        duration.equals(RetentionDuration.FOREVER.label, ignoreCase = true) -> "Kept permanently"
+        expiry != null && now >= expiry -> "Review due"
+        expiry != null -> "Active"
+        else -> "Configured"
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp)
+                .padding(horizontal = Spacing.xl)
+                .padding(bottom = Spacing.xxl)
                 .verticalScroll(rememberScrollState())
         ) {
+            // Document Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FileTypeIconBadge(
+                    mimeType = currentMimeType,
+                    fileName = displayName,
+                    size = 46.dp
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = readableType,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                StatusPill(
+                    label = retentionStatusLabel,
+                    tone = retentionTone,
+                    showDot = true
+                )
+            }
+
+            Spacer(Modifier.height(20.dp))
+
             Text(
-                text = "Document Details",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                text = "Document Information",
+                style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-            AboutDetailItem(label = "Document", value = currentFileName)
-            AboutDetailItem(label = "File type", value = currentMimeType.ifEmpty { "Unknown" })
-            AboutDetailItem(
-                label = "File size",
-                value = if (fileItem != null && fileItem.sizeBytes > 0) formatFileSize(fileItem.sizeBytes) else "Unknown"
-            )
-            AboutDetailItem(
-                label = "Saved on",
-                value = if (fileItem != null) simpleDate.format(Date(fileItem.importedAt)) else "Unknown"
-            )
-            AboutDetailItem(
-                label = "Original folder",
-                value = fileItem?.folderPath?.ifEmpty { "Root" } ?: "Managed storage"
-            )
-
-            if (fileItem?.isInRecycleBin == true) {
-                Spacer(Modifier.height(8.dp))
+            EditorialCard(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                AboutDetailItem(label = "Document name", value = displayName)
+                AboutDetailItem(label = "File type", value = "$readableType (${currentMimeType.ifEmpty { "unknown" }})")
                 AboutDetailItem(
-                    label = "Recycle Bin Status",
-                    value = "Moved to Recycle Bin on ${fileItem.recycledAt?.let { dateFormat.format(Date(it)) } ?: "Unknown"}"
+                    label = "File size",
+                    value = if (fileItem != null && fileItem.sizeBytes > 0) formatFileSize(fileItem.sizeBytes) else "Unknown"
                 )
+                AboutDetailItem(
+                    label = "Saved date",
+                    value = if (fileItem != null) dateFormat.format(Date(fileItem.importedAt)) else "Unknown"
+                )
+                AboutDetailItem(
+                    label = "Current folder",
+                    value = fileItem?.folderPath?.ifEmpty { "Root" } ?: "Managed storage"
+                )
+                if (!fileItem?.originalFolderPath.isNullOrBlank()) {
+                    AboutDetailItem(
+                        label = "Original folder",
+                        value = fileItem?.originalFolderPath.orEmpty()
+                    )
+                }
+                if (fileItem != null && fileItem.originalName.isNotBlank() && fileItem.originalName != displayName) {
+                    AboutDetailItem(label = "Original filename", value = fileItem.originalName)
+                }
+                if (fileItem?.isInRecycleBin == true) {
+                    AboutDetailItem(
+                        label = "Recycled on",
+                        value = fileItem.recycledAt?.let { dateFormat.format(Date(it)) } ?: "Unknown"
+                    )
+                }
             }
 
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
 
             Text(
-                text = "Retention Details",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                text = "Retention Schedule",
+                style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-            val duration = fileItem?.retentionDuration
-            val expiry = fileItem?.expiryTimestamp
-            val now = System.currentTimeMillis()
+            EditorialCard(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                if (duration.isNullOrBlank()) {
+                    AboutDetailItem(label = "Retention duration", value = "Not set")
+                    AboutDetailItem(label = "Retention status", value = "No expiry configured")
+                } else if (duration.equals(RetentionDuration.FOREVER.label, ignoreCase = true)) {
+                    AboutDetailItem(label = "Retention duration", value = "Forever")
+                    AboutDetailItem(label = "Expiry timestamp", value = "No expiry")
+                    AboutDetailItem(label = "Remaining time", value = "Indefinite")
+                    AboutDetailItem(label = "Retention status", value = "Kept permanently")
+                } else if (expiry != null && now >= expiry) {
+                    AboutDetailItem(label = "Retention duration", value = duration)
+                    AboutDetailItem(label = "Expiry timestamp", value = dateFormat.format(Date(expiry)))
+                    AboutDetailItem(label = "Remaining time", value = "Expired")
+                    AboutDetailItem(label = "Retention status", value = "Retention ended — awaiting decision")
+                } else if (expiry != null) {
+                    val remainingMs = (expiry - now).coerceAtLeast(0L)
+                    val remainingDays = remainingMs / (1000L * 60L * 60L * 24L)
+                    val remainingHours = (remainingMs / (1000L * 60L * 60L)) % 24L
+                    val remainingStr = when {
+                        remainingDays > 0 && remainingHours > 0 ->
+                            "$remainingDays day${if (remainingDays == 1L) "" else "s"}, $remainingHours hr${if (remainingHours == 1L) "" else "s"}"
+                        remainingDays > 0 ->
+                            "$remainingDays day${if (remainingDays == 1L) "" else "s"}"
+                        remainingHours > 0 ->
+                            "$remainingHours hour${if (remainingHours == 1L) "" else "s"}"
+                        else -> "Less than 1 hour"
+                    }
 
-            if (duration == null || duration.isEmpty()) {
-                Text(
-                    text = "No retention timer configured.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = onSetTimerClick) {
-                    Text("Set Retention Timer")
-                }
-            } else if (duration.equals("Forever", ignoreCase = true)) {
-                AboutDetailItem(label = "Retention period", value = "Forever – No expiry")
-                AboutDetailItem(label = "Expiry status", value = "Kept permanently")
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = onSetTimerClick) {
-                    Text("Change Retention Timer")
-                }
-            } else if (expiry != null && now >= expiry) {
-                AboutDetailItem(label = "Retention period", value = duration)
-                AboutDetailItem(label = "Expires on", value = dateFormat.format(Date(expiry)))
-                AboutDetailItem(label = "Retention status", value = "Retention period ended – Awaiting your decision")
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = onSetTimerClick) {
-                    Text("Change Retention Timer")
-                }
-            } else if (expiry != null) {
-                val remainingMs = expiry - now
-                val remainingDays = (remainingMs / (1000 * 60 * 60 * 24)).coerceAtLeast(0)
-                val remainingHours = ((remainingMs / (1000 * 60 * 60)) % 24).coerceAtLeast(0)
-                val remainingStr = if (remainingDays > 0) "$remainingDays days" else "$remainingHours hours"
-
-                AboutDetailItem(label = "Retention period", value = duration)
-                AboutDetailItem(label = "Expires on", value = dateFormat.format(Date(expiry)))
-                AboutDetailItem(label = "Expiry status", value = "Active")
-                AboutDetailItem(label = "Time remaining", value = remainingStr)
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = onSetTimerClick) {
-                    Text("Change Retention Timer")
+                    AboutDetailItem(label = "Retention duration", value = duration)
+                    AboutDetailItem(label = "Expiry timestamp", value = dateFormat.format(Date(expiry)))
+                    AboutDetailItem(label = "Remaining time", value = remainingStr)
+                    AboutDetailItem(label = "Retention status", value = "Active")
                 }
             }
+
+            Spacer(Modifier.height(16.dp))
+
+            PrimaryActionButton(
+                text = if (duration.isNullOrBlank()) "Set Retention Timer" else "Change Retention Timer",
+                icon = Icons.Outlined.Schedule,
+                onClick = onSetTimerClick,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -570,20 +698,24 @@ private fun AboutDetailItem(label: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(Modifier.width(16.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.End,
-            modifier = Modifier.padding(start = 16.dp)
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }
@@ -630,42 +762,82 @@ fun SetTimerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Set Retention Timer") },
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Text(
+                text = "Set Retention Timer",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
         text = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Choose how long FileLens should keep this document before reminding you.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
                 options.forEach { option ->
+                    val isSelected = selected == option
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surface
+                            )
                             .clickable { selected = option }
-                            .padding(vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
-                            selected = (selected == option),
-                            onClick = { selected = option }
+                            selected = isSelected,
+                            onClick = { selected = option },
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = MaterialTheme.colorScheme.primary
+                            )
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "Expires on: $previewExpiry",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Scheduled reminder: $previewExpiry",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(selected) }) {
+            Button(
+                onClick = { onConfirm(selected) },
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            ) {
                 Text("Save")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     )
@@ -677,14 +849,22 @@ fun RenameFileDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
-    val extension = currentName.substringAfterLast('.', "")
-    val baseName = currentName.substringBeforeLast('.')
+    val extension = FileNameUtils.extractExtension(currentName)
+    val baseName = FileNameUtils.stripExtension(currentName)
     var nameInput by remember { mutableStateOf(baseName) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Rename Document") },
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Text(
+                text = "Rename Document",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
         text = {
             Column {
                 OutlinedTextField(
@@ -693,21 +873,19 @@ fun RenameFileDialog(
                         nameInput = it
                         errorText = null
                     },
-                    label = { Text("File Name") },
+                    label = { Text("Document name") },
+                    suffix = {
+                        if (extension.isNotEmpty()) {
+                            Text(".$extension", color = MaterialTheme.colorScheme.primary)
+                        }
+                    },
                     singleLine = true,
                     isError = errorText != null,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (extension.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Extension: .$extension",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
                 if (errorText != null) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = errorText!!,
                         style = MaterialTheme.typography.bodySmall,
@@ -728,14 +906,19 @@ fun RenameFileDialog(
                         val fullName = if (extension.isNotEmpty()) "$trimmed.$extension" else trimmed
                         onConfirm(fullName)
                     }
-                }
+                },
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                )
             ) {
                 Text("Rename")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     )
@@ -1014,6 +1197,7 @@ private fun PdfPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(imageHeight)
+                        .border(1.dp, MaterialTheme.colorScheme.outline)
                         .horizontalScroll(rememberScrollState())
                 ) {
                     Image(
@@ -1058,17 +1242,17 @@ private fun PdfControls(
                 onClick = { onNavigateToPage(currentPage - 1) }
             ) {
                 Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
                     contentDescription = "Previous $itemLabel"
                 )
             }
             OutlinedTextField(
                 value = pageInput,
                 onValueChange = onPageInputChanged,
-                modifier = Modifier
-                    .width(78.dp),
+                modifier = Modifier.width(68.dp),
                 interactionSource = interactionSource,
                 singleLine = true,
+                shape = RoundedCornerShape(8.dp),
                 textStyle = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Number,
@@ -1081,14 +1265,15 @@ private fun PdfControls(
             Text(
                 text = "of $pageCount $itemLabel${if (pageCount == 1) "" else "s"}",
                 modifier = Modifier.padding(horizontal = 8.dp),
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             IconButton(
                 enabled = currentPage < pageCount,
                 onClick = { onNavigateToPage(currentPage + 1) }
             ) {
                 Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                     contentDescription = "Next $itemLabel"
                 )
             }
@@ -1102,19 +1287,23 @@ private fun PdfControls(
                 enabled = zoom > MIN_VIEWER_ZOOM,
                 onClick = { onZoomChange((zoom - ZOOM_BUTTON_STEP).coerceAtLeast(MIN_VIEWER_ZOOM)) }
             ) {
-                Icon(Icons.Default.ZoomOut, contentDescription = "Zoom out")
+                Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out")
             }
-            Text("${(zoom * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+            Text(
+                text = "${(zoom * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             IconButton(
                 enabled = zoom < MAX_VIEWER_ZOOM,
                 onClick = { onZoomChange((zoom + ZOOM_BUTTON_STEP).coerceAtMost(MAX_VIEWER_ZOOM)) }
             ) {
-                Icon(Icons.Default.ZoomIn, contentDescription = "Zoom in")
+                Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in")
             }
             TextButton(onClick = { onZoomChange(MIN_VIEWER_ZOOM) }) {
-                Icon(Icons.Default.FitScreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.FitScreen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Fit")
+                Text("Fit", style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -1209,34 +1398,41 @@ private fun ImageControls(
     onRotate: () -> Unit,
     onFit: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        IconButton(
-            enabled = zoom > MIN_VIEWER_ZOOM,
-            onClick = { onZoomChange((zoom - ZOOM_BUTTON_STEP).coerceAtLeast(MIN_VIEWER_ZOOM)) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.ZoomOut, contentDescription = "Zoom out")
-        }
-        Text("${(zoom * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
-        IconButton(
-            enabled = zoom < MAX_VIEWER_ZOOM,
-            onClick = { onZoomChange((zoom + ZOOM_BUTTON_STEP).coerceAtMost(MAX_VIEWER_ZOOM)) }
-        ) {
-            Icon(Icons.Default.ZoomIn, contentDescription = "Zoom in")
-        }
-        IconButton(onClick = onRotate) {
-            Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate image")
-        }
-        TextButton(onClick = onFit) {
-            Icon(Icons.Default.FitScreen, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Fit")
+            IconButton(
+                enabled = zoom > MIN_VIEWER_ZOOM,
+                onClick = { onZoomChange((zoom - ZOOM_BUTTON_STEP).coerceAtLeast(MIN_VIEWER_ZOOM)) }
+            ) {
+                Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out")
+            }
+            Text(
+                text = "${(zoom * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            IconButton(
+                enabled = zoom < MAX_VIEWER_ZOOM,
+                onClick = { onZoomChange((zoom + ZOOM_BUTTON_STEP).coerceAtMost(MAX_VIEWER_ZOOM)) }
+            ) {
+                Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in")
+            }
+            IconButton(onClick = onRotate) {
+                Icon(Icons.AutoMirrored.Outlined.RotateRight, contentDescription = "Rotate image")
+            }
+            TextButton(onClick = onFit) {
+                Icon(Icons.Outlined.FitScreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Fit", style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
@@ -1271,15 +1467,15 @@ private fun TextViewer(
             modifier,
             onRetry = { retryKey += 1 }
         )
-        is TextLoadState.Ready -> Column(modifier.padding(12.dp)) {
+        is TextLoadState.Ready -> Column(modifier.padding(Spacing.lg)) {
             if (state.preview.truncated) {
                 Text(
                     "Preview limited to the first ${state.preview.text.length} characters.",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
                         .padding(10.dp),
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
                 )
                 Spacer(Modifier.height(8.dp))
@@ -1290,8 +1486,10 @@ private fun TextViewer(
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
-                    .padding(14.dp),
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                    .padding(Spacing.lg),
+                color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontFamily = if (fileName.substringAfterLast('.', "").lowercase() in setOf("csv", "log")) {
                         FontFamily.Monospace
@@ -1570,18 +1768,34 @@ private fun UnsupportedPreview(
     modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier.padding(Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Description,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+        Spacer(Modifier.height(14.dp))
         Text(
-            "Preview unavailable",
-            style = MaterialTheme.typography.titleLarge
+            text = "Preview unavailable",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
-            "FileLens cannot preview this file type (${mimeType.ifBlank { "unknown type" }}).",
+            text = "FileLens cannot render this file format (${mimeType.ifBlank { "unknown type" }}) directly.",
             textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -1589,9 +1803,10 @@ private fun UnsupportedPreview(
 
 @Composable
 private fun ViewerLoading(modifier: Modifier = Modifier) {
-    Box(modifier, contentAlignment = Alignment.Center) {
-        CircularProgressIndicator()
-    }
+    LoadingIndicator(
+        message = "Opening document…",
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -1601,18 +1816,23 @@ private fun ViewerError(
     onRetry: (() -> Unit)? = null
 ) {
     Column(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier.padding(Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(message, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.error)
+        Text(
+            text = message,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error
+        )
         if (onRetry != null) {
-            Spacer(Modifier.height(12.dp))
-            TextButton(onClick = onRetry) {
-                Icon(Icons.Default.Refresh, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Retry")
-            }
+            Spacer(Modifier.height(14.dp))
+            SecondaryActionButton(
+                text = "Retry",
+                icon = Icons.Outlined.Refresh,
+                onClick = onRetry
+            )
         }
     }
 }

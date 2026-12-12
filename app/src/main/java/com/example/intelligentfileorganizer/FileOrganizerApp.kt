@@ -72,8 +72,14 @@ class AppContainer(private val application: Application) {
         FolderRepository(
             folderDao = database.folderDao(),
             storageRepository = storageRepository,
-            safStorageManager = safStorageManager
+            safStorageManager = safStorageManager,
+            fileDao = database.fileDao(),
+            organizationActivityDao = database.organizationActivityDao()
         )
+    }
+
+    val recycledFolderStore: com.example.intelligentfileorganizer.data.repository.RecycledFolderStore by lazy {
+        com.example.intelligentfileorganizer.data.repository.RecycledFolderStore(application)
     }
 
     val fileRepository: FileRepository by lazy {
@@ -83,7 +89,9 @@ class AppContainer(private val application: Application) {
             safStorageManager = safStorageManager,
             analysisRepository = analysisRepository,
             organizationActivityDao = database.organizationActivityDao(),
-            storageConfigDao = database.storageConfigDao()
+            storageConfigDao = database.storageConfigDao(),
+            recycleBinDir = java.io.File(application.filesDir, "recycle_bin"),
+            recycledFolderStore = recycledFolderStore
         )
     }
 
@@ -108,6 +116,10 @@ class AppContainer(private val application: Application) {
         DownloadNotificationManager(application)
     }
 
+    val duplicateDownloadStore: com.example.intelligentfileorganizer.data.repository.DuplicateDownloadStore by lazy {
+        com.example.intelligentfileorganizer.data.repository.DuplicateDownloadStore(application)
+    }
+
     val installationBaselineManager: com.example.intelligentfileorganizer.data.repository.InstallationBaselineManager by lazy {
         com.example.intelligentfileorganizer.data.repository.InstallationBaselineManager(application)
     }
@@ -125,7 +137,9 @@ class AppContainer(private val application: Application) {
             analysisRepository = analysisRepository,
             activityDao = database.organizationActivityDao(),
             notifier = notifier,
-            installationBaselineManager = installationBaselineManager
+            installationBaselineManager = installationBaselineManager,
+            duplicateDownloadStore = duplicateDownloadStore,
+            monitoringBoundaryProvider = downloadMonitoringController
         )
     }
 

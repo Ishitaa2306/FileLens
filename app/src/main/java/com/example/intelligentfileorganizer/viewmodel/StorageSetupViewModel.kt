@@ -15,7 +15,8 @@ data class StorageSetupUiState(
     val isConfigured: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-    val selectedUriString: String? = null
+    val selectedUriString: String? = null,
+    val readableStoragePath: String? = null
 )
 
 class StorageSetupViewModel(
@@ -35,12 +36,14 @@ class StorageSetupViewModel(
             val config = storageRepository.getStorageConfig()
             if (config != null && config.isConfigured) {
                 val isValid = storageRepository.verifyPermission()
+                val readablePath = com.example.intelligentfileorganizer.util.FileNameUtils.formatReadableTreeUri(config.treeUri)
                 _uiState.update {
                     it.copy(
                         isConfigured = isValid,
                         isLoading = false,
                         selectedUriString = config.treeUri,
-                        errorMessage = if (!isValid) "Stored folder permission has expired. Please reselect your Documents folder." else null
+                        readableStoragePath = readablePath,
+                        errorMessage = if (!isValid) "Stored folder access has been revoked or expired. Please reselect your Documents folder." else null
                     )
                 }
             } else {
@@ -54,11 +57,13 @@ class StorageSetupViewModel(
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             when (val result = storageRepository.setupStorage(uri)) {
                 is AppResult.Success -> {
+                    val readablePath = com.example.intelligentfileorganizer.util.FileNameUtils.formatReadableTreeUri(result.data.treeUri)
                     _uiState.update {
                         it.copy(
                             isConfigured = true,
                             isLoading = false,
                             selectedUriString = result.data.treeUri,
+                            readableStoragePath = readablePath,
                             errorMessage = null
                         )
                     }

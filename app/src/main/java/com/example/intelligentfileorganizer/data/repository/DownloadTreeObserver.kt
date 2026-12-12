@@ -1,5 +1,6 @@
 package com.example.intelligentfileorganizer.data.repository
 
+import android.os.Build
 import android.os.FileObserver
 import android.util.Log
 import com.example.intelligentfileorganizer.storage.DownloadAccessManager
@@ -8,9 +9,10 @@ import java.nio.file.Files
 
 class DownloadTreeObserver(
     private val roots: List<File>,
-    private val onDownloadChanged: () -> Unit
+    private val onDownloadFileChanged: (File) -> Unit
 ) {
-    constructor(root: File, onDownloadChanged: () -> Unit) : this(listOf(root), onDownloadChanged)
+    constructor(root: File, onDownloadChanged: () -> Unit) :
+        this(listOf(root), { _ -> onDownloadChanged() })
 
     private val observers = mutableMapOf<String, FileObserver>()
     @Volatile
@@ -48,23 +50,18 @@ class DownloadTreeObserver(
         }
         if (canonical in observers) return
 
-        val observer = object : FileObserver(
-            directory.absolutePath,
-            CREATE or MOVED_TO or CLOSE_WRITE
-        ) {
-            override fun onEvent(event: Int, path: String?) {
-                if (path == null || !running) return
-                val changed = File(directory, path)
-                if (event and (CREATE or MOVED_TO) != 0 && changed.isDirectory) {
-                    if (!DownloadAccessManager.isExcludedDirectory(changed)) {
-                        synchronized(this@DownloadTreeObserver) {
-                            watchRecursively(changed, depth + 1)
-                        }
-                    }
-                } else if (event and (MOVED_TO or CLOSE_WRITE) != 0) {
-                    if (!DownloadAccessManager.isExcludedFile(changed)) {
-                        onDownloadChanged()
-                    }
+        val mask = FileObserver.CREATE or FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE
+        val observer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            object : FileObserver(directory, mask) {
+                override fun onEvent(event: Int, path: String?) {
+                    handleEvent(directory, depth, event, path)
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            object : FileObserver(directory.absolutePath, mask) {
+                override fun onEvent(event: Int, path: String?) {
+                    handleEvent(directory, depth, event, path)
                 }
             }
         }
@@ -74,6 +71,22 @@ class DownloadTreeObserver(
         directory.listFiles()?.forEach { child ->
             if (child.isDirectory && !Files.isSymbolicLink(child.toPath()) && !DownloadAccessManager.isExcludedDirectory(child)) {
                 watchRecursively(child, depth + 1)
+            }
+        }
+    }
+
+    private fun handleEvent(directory: File, depth: Int, event: Int, path: String?) {
+        if (path == null || !running) return
+        val changed = File(directory, path)
+        if (event and (FileObserver.CREATE or FileObserver.MOVED_TO) != 0 && changed.isDirectory) {
+            if (!DownloadAccessManager.isExcludedDirectory(changed)) {
+                synchronized(this@DownloadTreeObserver) {
+                    watchRecursively(changed, depth + 1)
+                }
+            }
+        } else if (event and (FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE) != 0) {
+            if (!DownloadAccessManager.isExcludedFile(changed) && changed.isFile) {
+                onDownloadFileChanged(changed)
             }
         }
     }

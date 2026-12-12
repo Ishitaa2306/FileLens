@@ -1,34 +1,27 @@
 package com.example.intelligentfileorganizer.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.intelligentfileorganizer.domain.model.FileItem
@@ -43,39 +36,46 @@ fun FileDetailDialog(
     file: FileItem,
     onDismiss: () -> Unit,
     onOpenClicked: () -> Unit,
+    onSetTimerClicked: (() -> Unit)? = null,
     onRenameClicked: () -> Unit,
     onDeleteClicked: () -> Unit
 ) {
-    val dateFormat = SimpleDateFormat("MMM dd, yyyy • hh:mm a", Locale.getDefault())
+    val dateFormat = SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault())
     val formattedDate = dateFormat.format(Date(file.importedAt))
+    val displayName = FileNameUtils.displayFileName(
+        storedName = file.storedName,
+        originalName = file.originalName,
+        mimeType = file.mimeType,
+        extension = file.extension
+    )
+    val retentionBadge = formatRetentionBadge(file)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(18.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Description,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = file.storedName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                FileTypeIconBadge(
+                    mimeType = file.mimeType,
+                    fileName = displayName,
+                    size = 44.dp
                 )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = MimeTypeUtils.getReadableType(file.mimeType, file.extension),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         },
         text = {
@@ -83,63 +83,71 @@ fun FileDetailDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                DetailRow(label = "Format", value = MimeTypeUtils.getReadableType(file.mimeType, file.extension))
-                DetailRow(label = "MIME Type", value = file.mimeType)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 DetailRow(label = "Size", value = FileNameUtils.formatFileSize(file.sizeBytes))
+                DetailRow(label = "MIME type", value = file.mimeType.ifBlank { "Unknown" })
                 if (file.folderPath.isNotBlank()) {
                     DetailRow(label = "Folder", value = file.folderPath)
                 }
-                DetailRow(label = "Imported", value = formattedDate)
-
-                if (file.originalName != file.storedName) {
-                    DetailRow(label = "Original Name", value = file.originalName)
+                DetailRow(label = "Saved on", value = formattedDate)
+                if (retentionBadge != null) {
+                    DetailRow(
+                        label = "Retention",
+                        value = "${file.retentionDuration} (${retentionBadge.first})"
+                    )
+                }
+                if (file.originalName.isNotBlank() && file.originalName != displayName) {
+                    DetailRow(label = "Original name", value = file.originalName)
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                Button(
+                PrimaryActionButton(
+                    text = "Open in FileLens",
+                    icon = Icons.Outlined.Visibility,
                     onClick = onOpenClicked,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (onSetTimerClicked != null) {
+                    SecondaryActionButton(
+                        text = "Set Timer",
+                        icon = Icons.Outlined.Schedule,
+                        onClick = {
+                            onDismiss()
+                            onSetTimerClicked()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Open in FileLens")
+                    SecondaryActionButton(
+                        text = "Rename",
+                        icon = Icons.Outlined.Edit,
+                        onClick = {
+                            onDismiss()
+                            onRenameClicked()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SecondaryActionButton(
+                        text = "Delete",
+                        icon = Icons.Outlined.DeleteOutline,
+                        isDestructive = true,
+                        onClick = {
+                            onDismiss()
+                            onDeleteClicked()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onRenameClicked()
-                    }
-                ) {
-                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Rename")
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onDeleteClicked()
-                    },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Delete")
-                }
-            }
-        },
-        dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close")
+                Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     )
@@ -149,21 +157,23 @@ fun FileDetailDialog(
 private fun DetailRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-            fontWeight = FontWeight.Medium
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }
-

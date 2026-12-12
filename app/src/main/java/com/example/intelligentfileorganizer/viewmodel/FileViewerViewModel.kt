@@ -84,7 +84,10 @@ class FileViewerViewModel(
     }
 
     fun setRetentionTimer(duration: RetentionDuration) {
-        val id = currentFileId ?: _uiState.value.fileItem?.id ?: return
+        val id = currentFileId ?: _uiState.value.fileItem?.id ?: run {
+            _uiState.update { it.copy(errorMessage = "Please wait until the document finishes saving.") }
+            return
+        }
         viewModelScope.launch {
             when (val result = fileRepository.setRetentionTimer(id, duration)) {
                 is AppResult.Success -> {
@@ -109,7 +112,10 @@ class FileViewerViewModel(
     }
 
     fun renameFile(newName: String, onRenamed: (String) -> Unit) {
-        val id = currentFileId ?: _uiState.value.fileItem?.id ?: return
+        val id = currentFileId ?: _uiState.value.fileItem?.id ?: run {
+            _uiState.update { it.copy(errorMessage = "Please wait until the document finishes saving.") }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             when (val result = fileRepository.renameFile(id, newName)) {
